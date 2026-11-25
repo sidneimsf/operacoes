@@ -37,7 +37,7 @@
       </div>
 
       <div class="filter-row" id="filtros-geral" style="align-items: flex-end;">
-        <div class="field">
+        <div class="field" id="campo-periodo-presets">
           <label>Período</label>
           <div style="display: flex; gap: 6px; flex-wrap: wrap;">
             <button class="btn-ghost periodo-preset" data-preset="hoje" style="padding: 8px 12px; font-size: 12.5px;">Hoje</button>
@@ -60,7 +60,7 @@
           <label for="filtro-tipo-custo">Tipo de custo</label>
           <select id="filtro-tipo-custo" style="min-width: 180px;"></select>
         </div>
-        <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end;">
+        <div id="campo-periodo-datas" style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end;">
           <div class="field">
             <label for="filtro-data-inicio">De</label>
             <input type="date" id="filtro-data-inicio">
@@ -78,6 +78,53 @@
             <button class="btn-ghost" id="btn-exportar-pdf">Exportar PDF</button>
             <button class="btn-ghost" id="btn-exportar-csv">Exportar Excel</button>
           </div>
+        </div>
+      </div>
+
+      <div class="filter-row" id="filtros-lista-colaboradores" style="align-items: flex-end;" hidden>
+        <div class="field">
+          <label for="lista-busca">Nome ou registro</label>
+          <input type="search" id="lista-busca" placeholder="Buscar..." style="min-width: 180px;">
+        </div>
+        <div class="field">
+          <label for="lista-empresa">Empresa</label>
+          <select id="lista-empresa"><option value="">Todas</option></select>
+        </div>
+        <div class="field">
+          <label for="lista-cliente">Cliente</label>
+          <select id="lista-cliente" style="min-width: 200px;"><option value="">Todos</option></select>
+        </div>
+        <div class="field">
+          <label for="lista-supervisor">Supervisor</label>
+          <select id="lista-supervisor"><option value="">Todos</option></select>
+        </div>
+        <div class="field">
+          <label for="lista-cargo">Cargo</label>
+          <select id="lista-cargo"><option value="">Todos</option></select>
+        </div>
+        <div class="field">
+          <label for="lista-tempo-casa">Tempo de casa</label>
+          <select id="lista-tempo-casa"><option value="">Todos</option></select>
+        </div>
+        <div class="field">
+          <label for="lista-admissao-inicio">Admitidos de</label>
+          <input type="date" id="lista-admissao-inicio">
+        </div>
+        <div class="field">
+          <label for="lista-admissao-fim">até</label>
+          <input type="date" id="lista-admissao-fim">
+        </div>
+        <div class="field">
+          <label for="lista-ordenar">Ordenar por</label>
+          <select id="lista-ordenar">
+            <option value="nome">Nome (A-Z)</option>
+            <option value="empresa">Empresa</option>
+            <option value="admissao_antiga">Admissão mais antiga</option>
+            <option value="admissao_recente">Admissão mais recente</option>
+          </select>
+        </div>
+        <div class="field">
+          <button class="btn-ghost" id="lista-limpar-filtros">Limpar filtros</button>
         </div>
       </div>
 

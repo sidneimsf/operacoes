@@ -89,7 +89,148 @@ function trocarAba(aba) {
   document.getElementById('campo-select-colaborador').hidden = aba !== 'colaborador' && aba !== 'faltas' && aba !== 'horas' && aba !== 'estoque';
   document.getElementById('campo-select-tipo-custo').hidden = aba !== 'custos';
   document.getElementById('filtros-geral').hidden = aba === 'postos-vagos';
+  atualizarModoListaColaboradores();
   carregarRelatorio();
+}
+
+// Na aba "Por Colaborador", sem colaborador escolhido, mostra a listagem de
+// colaboradores ativos, que tem filtros proprios (o periodo nao se aplica).
+function emModoListaColaboradores() {
+  return abaAtual === 'colaborador' && !document.getElementById('filtro-colaborador').value;
+}
+
+function atualizarModoListaColaboradores() {
+  const modoLista = emModoListaColaboradores();
+  document.getElementById('filtros-lista-colaboradores').hidden = !modoLista;
+  document.getElementById('campo-periodo-presets').hidden = modoLista;
+  document.getElementById('campo-periodo-datas').hidden = modoLista;
+}
+
+function escaparHtml(texto) {
+  return String(texto ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+let filtrosListaPopulados = false;
+
+async function popularFiltrosListaColaboradores() {
+  if (filtrosListaPopulados) return;
+  const [empresas, supervisores] = await Promise.all([Shell.chamarApi('/empresas'), Shell.chamarApi('/supervisores')]);
+  document.getElementById('lista-empresa').innerHTML =
+    '<option value="">Todas</option>' + (empresas || []).map((e) => `<option value="${e.id}">${escaparHtml(e.nome)}</option>`).join('');
+  document.getElementById('lista-supervisor').innerHTML =
+    '<option value="">Todos</option>' + (supervisores || []).map((s) => `<option value="${s.id}">${escaparHtml(s.nome)}</option>`).join('');
+  document.getElementById('lista-cliente').innerHTML =
+    '<option value="">Todos</option>' + (clientesCache || []).map((c) => `<option value="${c.id}">${escaparHtml(c.nome)}</option>`).join('');
+  filtrosListaPopulados = true;
+}
+
+function parametrosListaColaboradores() {
+  const params = new URLSearchParams();
+  const campos = {
+    busca: 'lista-busca',
+    empresa_id: 'lista-empresa',
+    cliente_id: 'lista-cliente',
+    supervisor_id: 'lista-supervisor',
+    cargo: 'lista-cargo',
+    tempo_casa: 'lista-tempo-casa',
+    admissao_inicio: 'lista-admissao-inicio',
+    admissao_fim: 'lista-admissao-fim',
+    ordenar: 'lista-ordenar',
+  };
+  Object.entries(campos).forEach(([chave, id]) => {
+    const valor = document.getElementById(id).value.trim();
+    if (valor) params.set(chave, valor);
+  });
+  return params;
+}
+
+function preencherSelectMantendoValor(id, opcoes, rotuloTodos) {
+  const select = document.getElementById(id);
+  const atual = select.value;
+  select.innerHTML =
+    `<option value="">${rotuloTodos}</option>` +
+    opcoes.map((o) => `<option value="${escaparHtml(o.valor)}">${escaparHtml(o.label)}</option>`).join('');
+  if (opcoes.some((o) => o.valor === atual)) select.value = atual;
+}
+
+async function carregarListaColaboradoresAtivos() {
+  await popularFiltrosListaColaboradores();
+  const dados = await Shell.chamarApi(`/relatorios-dados/colaboradores-ativos?${parametrosListaColaboradores().toString()}`);
+  if (dados === null) return;
+  dadosAtuais = dados;
+  preencherSelectMantendoValor('lista-cargo', dados.cargos.map((c) => ({ valor: c, label: c })), 'Todos');
+  preencherSelectMantendoValor('lista-tempo-casa', dados.faixas_tempo_casa.map((f) => ({ valor: f.chave, label: f.label })), 'Todos');
+  renderizarListaColaboradoresAtivos(dados);
+}
+
+function renderizarListaColaboradoresAtivos(dados) {
+  const container = document.getElementById('relatorio-conteudo');
+  const linhas = dados.colaboradores
+    .map(
+      (c) => `
+      <tr>
+        <td>${escaparHtml(c.registro || '—')}</td>
+        <td><a href="/colaborador-detalhe?id=${c.id}">${escaparHtml(c.nome)}</a></td>
+        <td>${escaparHtml(c.empresa_nome || '—')}</td>
+        <td>${escaparHtml(c.cargo || '—')}</td>
+        <td>${escaparHtml(c.cliente_nome || '—')}</td>
+        <td>${c.data_admissao ? formatarDataBR(c.data_admissao) : '—'}</td>
+        <td>${escaparHtml(c.tempo_de_casa)}</td>
+      </tr>`
+    )
+    .join('');
+
+  container.innerHTML = `
+    <h2 style="margin: 0 0 4px;">Colaboradores ativos</h2>
+    <div class="meta" style="margin-bottom: 20px;">Somente colaboradores com status ativo (afastados e desligados não entram). Escolha um colaborador acima para ver o histórico dele.</div>
+
+    <div class="kpi-grid">
+      <div class="kpi-card"><div class="label">colaboradores na listagem</div><div class="value">${dados.total}</div></div>
+      <div class="kpi-card"><div class="label">admitidos nos últimos 90 dias</div><div class="value">${dados.admitidos_ultimos_90_dias}</div></div>
+      <div class="kpi-card"><div class="label">sem data de admissão</div><div class="value">${dados.sem_data_admissao}</div></div>
+    </div>
+
+    <div style="margin-top: 24px;">
+      <div class="lembrete-subtitulo">Por empresa</div>
+      ${montarBarras(dados.por_empresa.map((e) => ({ empresa: escaparHtml(e.empresa), total: e.total })), 'empresa', 'total')}
+    </div>
+
+    <div class="section-title" style="margin-top: 30px;">Listagem</div>
+    ${
+      dados.colaboradores.length > 0
+        ? `<div class="table-scroll-wrapper"><table class="table-list"><thead><tr><th>Registro</th><th>Nome</th><th>Empresa</th><th>Cargo</th><th>Cliente</th><th>Admissão</th><th>Tempo de casa</th></tr></thead><tbody>${linhas}</tbody></table></div>`
+        : '<div class="empty-state">Nenhum colaborador ativo com esses filtros.</div>'
+    }
+  `;
+}
+
+async function baixarArquivoAutenticado(caminho, nomeArquivo) {
+  const autenticacao = Shell.autenticacao();
+  if (!autenticacao) return;
+  try {
+    const resposta = await fetch(caminho, { headers: { Authorization: `Bearer ${autenticacao.access_token}` } });
+    if (resposta.status === 401) {
+      Shell.sair();
+      return;
+    }
+    if (!resposta.ok) throw new Error('Falha ao gerar o arquivo');
+    const blob = await resposta.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = nomeArquivo;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  } catch (erro) {
+    alert('Não foi possível gerar o Excel agora.');
+  }
 }
 
 async function carregarListasSelect() {
@@ -704,7 +845,7 @@ async function carregarRelatorio() {
       await carregarListasSelect();
       const colaboradorId = document.getElementById('filtro-colaborador').value;
       if (!colaboradorId) {
-        container.innerHTML = '<div class="empty-state">Selecione um colaborador.</div>';
+        await carregarListaColaboradoresAtivos();
         return;
       }
       const dados = await Shell.chamarApi(`/relatorios-dados/colaborador/${colaboradorId}?${params.toString()}`);
@@ -820,6 +961,15 @@ function exportarCSV() {
     return;
   }
 
+  if (emModoListaColaboradores()) {
+    const hoje = formatarDataISO(new Date());
+    baixarArquivoAutenticado(
+      `/relatorios-dados/colaboradores-ativos/exportar-excel?${parametrosListaColaboradores().toString()}`,
+      `colaboradores-ativos-${hoje}.xlsx`
+    );
+    return;
+  }
+
   if (abaAtual === 'geral') {
     const linhas = [
       ['Chamados abertos no período', dadosAtuais.chamados.total_abertos],
@@ -898,7 +1048,25 @@ document.querySelectorAll('.periodo-preset').forEach((botao) => {
 });
 document.getElementById('btn-aplicar-periodo').addEventListener('click', carregarRelatorio);
 document.getElementById('filtro-cliente').addEventListener('change', carregarRelatorio);
-document.getElementById('filtro-colaborador').addEventListener('change', carregarRelatorio);
+document.getElementById('filtro-colaborador').addEventListener('change', () => {
+  atualizarModoListaColaboradores();
+  carregarRelatorio();
+});
+['lista-empresa', 'lista-cliente', 'lista-supervisor', 'lista-cargo', 'lista-tempo-casa', 'lista-admissao-inicio', 'lista-admissao-fim', 'lista-ordenar'].forEach(
+  (id) => document.getElementById(id).addEventListener('change', carregarRelatorio)
+);
+let temporizadorBuscaLista = null;
+document.getElementById('lista-busca').addEventListener('input', () => {
+  clearTimeout(temporizadorBuscaLista);
+  temporizadorBuscaLista = setTimeout(carregarRelatorio, 350);
+});
+document.getElementById('lista-limpar-filtros').addEventListener('click', () => {
+  ['lista-busca', 'lista-empresa', 'lista-cliente', 'lista-supervisor', 'lista-cargo', 'lista-tempo-casa', 'lista-admissao-inicio', 'lista-admissao-fim'].forEach(
+    (id) => (document.getElementById(id).value = '')
+  );
+  document.getElementById('lista-ordenar').value = 'nome';
+  carregarRelatorio();
+});
 document.getElementById('filtro-tipo-custo').addEventListener('change', carregarRelatorio);
 document.getElementById('btn-exportar-pdf').addEventListener('click', () => window.print());
 document.getElementById('btn-exportar-csv').addEventListener('click', exportarCSV);

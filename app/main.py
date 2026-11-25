@@ -3562,6 +3562,236 @@ def relatorio_por_colaborador(
     }
 
 
+# Listagem de colaboradores ativos (aba "Por Colaborador" sem colaborador
+# escolhido): nome, empresa, cargo, cliente e data de admissao, com filtros
+# e exportacao em Excel. So entra status "ativo" (afastado/desligado e o
+# POSTO VAGO ficam de fora).
+
+FAIXAS_TEMPO_CASA = [
+    {"chave": "experiencia", "label": "Em experiência (até 90 dias)"},
+    {"chave": "ate_1_ano", "label": "Até 1 ano"},
+    {"chave": "1_a_5_anos", "label": "De 1 a 5 anos"},
+    {"chave": "mais_5_anos", "label": "Mais de 5 anos"},
+    {"chave": "sem_data", "label": "Sem data de admissão"},
+]
+
+
+def _subtrair_anos(dia: date, anos: int) -> date:
+    try:
+        return dia.replace(year=dia.year - anos)
+    except ValueError:  # 29/02 em ano nao bissexto
+        return dia.replace(year=dia.year - anos, day=28)
+
+
+def _texto_tempo_de_casa(admissao: date | None, hoje: date) -> str:
+    if admissao is None:
+        return "—"
+    if admissao > hoje:
+        return "Admissão futura"
+    anos = _calcular_anos_completos(admissao, hoje)
+    meses = (hoje.year - admissao.year) * 12 + (hoje.month - admissao.month)
+    if hoje.day < admissao.day:
+        meses -= 1
+    meses_resto = meses - anos * 12
+    if anos == 0 and meses == 0:
+        dias = (hoje - admissao).days
+        return f"{dias} dia{'s' if dias != 1 else ''}"
+    partes = []
+    if anos:
+        partes.append(f"{anos} ano{'s' if anos != 1 else ''}")
+    if meses_resto:
+        partes.append(f"{meses_resto} {'meses' if meses_resto != 1 else 'mês'}")
+    return " e ".join(partes)
+
+
+def _consultar_colaboradores_ativos(
+    db: Session,
+    usuario: Usuario,
+    empresa_id: int | None,
+    cliente_id: int | None,
+    supervisor_id: int | None,
+    cargo: str | None,
+    admissao_inicio: str | None,
+    admissao_fim: str | None,
+    tempo_casa: str | None,
+    busca: str | None,
+    ordenar: str | None,
+) -> list[Colaborador]:
+    hoje = hoje_brasilia()
+    query = _filtrar_colaboradores_da_carteira(db.query(Colaborador), usuario).filter(
+        Colaborador.status == "ativo", Colaborador.eh_posto_vago.is_(False)
+    )
+    if empresa_id:
+        query = query.filter(Colaborador.empresa_id == empresa_id)
+    if cliente_id:
+        query = query.filter(Colaborador.cliente_id == cliente_id)
+    if supervisor_id:
+        query = query.filter(Colaborador.supervisor_id == supervisor_id)
+    if cargo:
+        query = query.filter(Colaborador.cargo == cargo)
+    try:
+        inicio = date.fromisoformat(admissao_inicio) if admissao_inicio else None
+        fim = date.fromisoformat(admissao_fim) if admissao_fim else None
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Data de admissão inválida.")
+    if inicio and fim and inicio > fim:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A data inicial de admissão não pode ser depois da final.")
+    if inicio:
+        query = query.filter(Colaborador.data_admissao >= inicio)
+    if fim:
+        query = query.filter(Colaborador.data_admissao <= fim)
+    if tempo_casa == "experiencia":
+        query = query.filter(Colaborador.data_admissao > hoje - timedelta(days=90))
+    elif tempo_casa == "ate_1_ano":
+        query = query.filter(Colaborador.data_admissao > _subtrair_anos(hoje, 1))
+    elif tempo_casa == "1_a_5_anos":
+        query = query.filter(
+            Colaborador.data_admissao <= _subtrair_anos(hoje, 1),
+            Colaborador.data_admissao > _subtrair_anos(hoje, 5),
+        )
+    elif tempo_casa == "mais_5_anos":
+        query = query.filter(Colaborador.data_admissao <= _subtrair_anos(hoje, 5))
+    elif tempo_casa == "sem_data":
+        query = query.filter(Colaborador.data_admissao.is_(None))
+    if busca and busca.strip():
+        termo = f"%{busca.strip()}%"
+        query = query.filter(or_(Colaborador.nome.ilike(termo), Colaborador.registro.ilike(termo)))
+
+    if ordenar == "admissao_antiga":
+        query = query.order_by(Colaborador.data_admissao.asc().nulls_last(), Colaborador.nome.asc())
+    elif ordenar == "admissao_recente":
+        query = query.order_by(Colaborador.data_admissao.desc().nulls_last(), Colaborador.nome.asc())
+    elif ordenar == "empresa":
+        query = query.join(Empresa, Colaborador.empresa_id == Empresa.id).order_by(Empresa.nome.asc(), Colaborador.nome.asc())
+    else:
+        query = query.order_by(Colaborador.nome.asc())
+    return query.all()
+
+
+def serializar_colaborador_ativo_relatorio(c: Colaborador, hoje: date) -> dict:
+    return {
+        "id": c.id,
+        "registro": c.registro,
+        "nome": c.nome,
+        "empresa_nome": c.empresa.nome if c.empresa else None,
+        "cargo": c.cargo,
+        "cliente_nome": c.cliente.nome if c.cliente else None,
+        "supervisor_nome": c.supervisor.nome if c.supervisor else None,
+        "data_admissao": c.data_admissao.isoformat() if c.data_admissao else None,
+        "tempo_de_casa": _texto_tempo_de_casa(c.data_admissao, hoje),
+    }
+
+
+@app.get("/relatorios-dados/colaboradores-ativos")
+def relatorio_colaboradores_ativos(
+    empresa_id: int | None = None,
+    cliente_id: int | None = None,
+    supervisor_id: int | None = None,
+    cargo: str | None = None,
+    admissao_inicio: str | None = None,
+    admissao_fim: str | None = None,
+    tempo_casa: str | None = None,
+    busca: str | None = None,
+    ordenar: str | None = None,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("relatorios")),
+):
+    hoje = hoje_brasilia()
+    colaboradores = _consultar_colaboradores_ativos(
+        db, usuario, empresa_id, cliente_id, supervisor_id, cargo,
+        admissao_inicio, admissao_fim, tempo_casa, busca, ordenar,
+    )
+    por_empresa: dict[str, int] = {}
+    for c in colaboradores:
+        nome_empresa = c.empresa.nome if c.empresa else "—"
+        por_empresa[nome_empresa] = por_empresa.get(nome_empresa, 0) + 1
+
+    cargos = (
+        _filtrar_colaboradores_da_carteira(db.query(Colaborador.cargo), usuario)
+        .filter(Colaborador.status == "ativo", Colaborador.eh_posto_vago.is_(False), Colaborador.cargo.isnot(None), Colaborador.cargo != "")
+        .distinct()
+        .order_by(Colaborador.cargo.asc())
+        .all()
+    )
+    return {
+        "total": len(colaboradores),
+        "sem_data_admissao": sum(1 for c in colaboradores if c.data_admissao is None),
+        "admitidos_ultimos_90_dias": sum(
+            1 for c in colaboradores if c.data_admissao and c.data_admissao > hoje - timedelta(days=90)
+        ),
+        "por_empresa": [{"empresa": k, "total": v} for k, v in sorted(por_empresa.items())],
+        "cargos": [c[0] for c in cargos],
+        "faixas_tempo_casa": FAIXAS_TEMPO_CASA,
+        "colaboradores": [serializar_colaborador_ativo_relatorio(c, hoje) for c in colaboradores],
+    }
+
+
+@app.get("/relatorios-dados/colaboradores-ativos/exportar-excel")
+def exportar_colaboradores_ativos_excel(
+    empresa_id: int | None = None,
+    cliente_id: int | None = None,
+    supervisor_id: int | None = None,
+    cargo: str | None = None,
+    admissao_inicio: str | None = None,
+    admissao_fim: str | None = None,
+    tempo_casa: str | None = None,
+    busca: str | None = None,
+    ordenar: str | None = None,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("relatorios")),
+):
+    """Mesma listagem da tela (mesmos filtros e ordem) em .xlsx."""
+    hoje = hoje_brasilia()
+    colaboradores = _consultar_colaboradores_ativos(
+        db, usuario, empresa_id, cliente_id, supervisor_id, cargo,
+        admissao_inicio, admissao_fim, tempo_casa, busca, ordenar,
+    )
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Colaboradores ativos"
+
+    cabecalhos = ["Registro", "Nome", "Empresa", "Cargo", "Cliente", "Supervisor", "Data de admissão", "Tempo de casa"]
+    larguras = [11, 40, 14, 26, 34, 24, 17, 18]
+    fonte_cabecalho = Font(name="Calibri", size=11, bold=True)
+    for col_idx, titulo in enumerate(cabecalhos, start=1):
+        celula = ws.cell(row=1, column=col_idx, value=titulo)
+        celula.font = fonte_cabecalho
+        celula.alignment = Alignment(horizontal="center", vertical="center")
+        ws.column_dimensions[get_column_letter(col_idx)].width = larguras[col_idx - 1]
+
+    for linha_idx, c in enumerate(colaboradores, start=2):
+        valores = [
+            c.registro,
+            c.nome,
+            c.empresa.nome if c.empresa else None,
+            c.cargo,
+            c.cliente.nome if c.cliente else None,
+            c.supervisor.nome if c.supervisor else None,
+            c.data_admissao,
+            _texto_tempo_de_casa(c.data_admissao, hoje) if c.data_admissao else None,
+        ]
+        for col_idx, valor in enumerate(valores, start=1):
+            celula = ws.cell(row=linha_idx, column=col_idx, value=valor)
+            if col_idx == 7 and valor is not None:
+                celula.number_format = "dd/mm/yyyy"
+                celula.alignment = Alignment(horizontal="center")
+
+    ws.freeze_panes = "A2"
+    if colaboradores:
+        ws.auto_filter.ref = f"A1:{get_column_letter(len(cabecalhos))}{len(colaboradores) + 1}"
+
+    buffer = BytesIO()
+    wb.save(buffer)
+    buffer.seek(0)
+    nome_arquivo = f"colaboradores-ativos-{hoje.isoformat()}.xlsx"
+    return StreamingResponse(
+        buffer,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{nome_arquivo}"'},
+    )
+
+
 # ---------------------------------------------------------------------------
 # Custos diarios (reembolso de despesas dos supervisores)
 # ---------------------------------------------------------------------------
