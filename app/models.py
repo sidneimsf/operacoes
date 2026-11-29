@@ -273,7 +273,9 @@ class ColaboradorEvento(Base):
         ForeignKey("colaboradores.id"), nullable=True
     )
     colaborador_relacionado_nome_manual: Mapped[str | None] = mapped_column(String(150), nullable=True)
-    horas: Mapped[float | None] = mapped_column(Float, nullable=True)  # so no tipo horas_falta (falta parcial no dia)
+    horas: Mapped[float | None] = mapped_column(Float, nullable=True)  # so nos tipos horas_falta e horas_extras
+    valor: Mapped[float | None] = mapped_column(Float, nullable=True)  # so no tipo desconto (R$)
+    categoria_desconto: Mapped[str | None] = mapped_column(String(30), nullable=True)  # so no tipo desconto
     arquivo_path: Mapped[str | None] = mapped_column(String(300), nullable=True)
     arquivo_nome_original: Mapped[str | None] = mapped_column(String(200), nullable=True)
     registrado_por_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"), nullable=False)

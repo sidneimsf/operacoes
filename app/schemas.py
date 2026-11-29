@@ -142,6 +142,8 @@ class ColaboradorEventoUpdate(BaseModel):
     colaborador_relacionado_id: int | None = None
     colaborador_relacionado_nome_manual: str | None = None
     horas: float | None = None
+    valor: float | None = None
+    categoria_desconto: str | None = None
 
 
 class HorarioServicoCreate(BaseModel):

@@ -30,10 +30,10 @@
         <button class="tab-relatorio" data-aba="colaborador">Por Colaborador</button>
         <button class="tab-relatorio" data-aba="faltas">Faltas e Atestados</button>
         <button class="tab-relatorio" data-aba="horas-extras">Horas Extras</button>
+        <button class="tab-relatorio" data-aba="descontos">Descontos</button>
         <button class="tab-relatorio" data-aba="estoque">Movimentação de Estoque</button>
         <button class="tab-relatorio" data-aba="custos">Custos Diários</button>
         <button class="tab-relatorio" data-aba="postos-vagos">Postos Vagos</button>
-        <button class="tab-relatorio" data-aba="estabilidade">Estabilidade de Posto</button>
       </div>
 
       <div class="filter-row" id="filtros-geral" style="align-items: flex-end;">
@@ -59,6 +59,10 @@
         <div class="field" id="campo-select-empresa" hidden>
           <label for="filtro-empresa">Empresa</label>
           <select id="filtro-empresa" style="min-width: 160px;"><option value="">Todas</option></select>
+        </div>
+        <div class="field" id="campo-select-categoria-desconto" hidden>
+          <label for="filtro-categoria-desconto">Tipo de desconto</label>
+          <select id="filtro-categoria-desconto" style="min-width: 180px;"><option value="">Todos</option></select>
         </div>
         <div class="field" id="campo-select-tipo-custo" hidden>
           <label for="filtro-tipo-custo">Tipo de custo</label>

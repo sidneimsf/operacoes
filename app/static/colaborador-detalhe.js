@@ -4,6 +4,7 @@ const colaboradorId = parametrosUrl.get('id');
 const auth = Shell.montar('colaboradores', 'Colaborador');
 
 let TIPOS_EVENTO = [];
+let TIPOS_DESCONTO = [];
 let eventoIdEmEdicao = null;
 let colaboradorAtual = null;
 
@@ -728,6 +729,10 @@ function montarModalRegistro() {
             <label for="registro-tipo">Tipo</label>
             <select id="registro-tipo" required></select>
           </div>
+          <div class="field" id="campo-categoria-desconto" hidden>
+            <label for="registro-categoria-desconto">Tipo de desconto (obrigatório)</label>
+            <select id="registro-categoria-desconto"></select>
+          </div>
           <div class="field">
             <label for="registro-descricao">Descrição / observação</label>
             <textarea id="registro-descricao" rows="3" placeholder="Detalhes..."></textarea>
@@ -735,6 +740,10 @@ function montarModalRegistro() {
           <div class="field" id="campo-data-inicio">
             <label for="registro-data-inicio">Data <span id="label-data-obrigatoria"></span></label>
             <input type="date" id="registro-data-inicio">
+          </div>
+          <div class="field" id="campo-valor-desconto" hidden>
+            <label for="registro-valor">Valor do desconto em R$ (obrigatório)</label>
+            <input type="number" id="registro-valor" min="0.01" step="0.01" placeholder="Ex: 150,00">
           </div>
           <div class="field" id="campo-horas-falta" hidden>
             <label for="registro-horas" id="label-registro-horas">Quantas horas faltou? (obrigatório)</label>
@@ -770,12 +779,15 @@ function montarModalRegistro() {
   });
 
   document.getElementById('registro-tipo').addEventListener('change', atualizarCamposConformeTipo);
+  document.getElementById('registro-categoria-desconto').addEventListener('change', atualizarCamposConformeTipo);
   document.getElementById('registro-form').addEventListener('submit', enviarRegistro);
 }
 
 function atualizarCamposConformeTipo() {
   const tipo = document.getElementById('registro-tipo').value;
-  const precisaData = tipo === 'atestado' || tipo === 'falta' || tipo === 'ferias' || tipo === 'aso' || tipo === 'horas_falta' || tipo === 'horas_extras';
+  const ehDesconto = tipo === 'desconto';
+  const descontoOutros = ehDesconto && document.getElementById('registro-categoria-desconto').value === 'outros';
+  const precisaData = tipo === 'atestado' || tipo === 'falta' || tipo === 'ferias' || tipo === 'aso' || tipo === 'horas_falta' || tipo === 'horas_extras' || ehDesconto;
   const mostraDataFim = tipo === 'atestado' || tipo === 'ferias' || tipo === 'aso' || tipo === 'falta';
   const mostraSubstituto = tipo === 'falta';
   const usaHoras = tipo === 'horas_falta' || tipo === 'horas_extras';
@@ -788,13 +800,25 @@ function atualizarCamposConformeTipo() {
   document.getElementById('label-registro-horas').textContent = ehHorasExtras
     ? 'Quantidade de horas extras (obrigatório)'
     : 'Quantas horas faltou? (obrigatório)';
-  document.getElementById('registro-descricao').required = ehHorasExtras;
-  document.querySelector('label[for="registro-descricao"]').textContent = ehHorasExtras
-    ? 'Motivo das horas extras (obrigatório)'
-    : 'Descrição / observação';
-  document.getElementById('registro-descricao').placeholder = ehHorasExtras
-    ? 'Ex: cobrir falta, evento no cliente, limpeza extra...'
-    : 'Detalhes...';
+  document.getElementById('campo-categoria-desconto').hidden = !ehDesconto;
+  document.getElementById('registro-categoria-desconto').required = ehDesconto;
+  document.getElementById('campo-valor-desconto').hidden = !ehDesconto;
+  document.getElementById('registro-valor').required = ehDesconto;
+
+  document.getElementById('registro-descricao').required = ehHorasExtras || descontoOutros;
+  let labelDescricao = 'Descrição / observação';
+  let placeholderDescricao = 'Detalhes...';
+  if (ehHorasExtras) {
+    labelDescricao = 'Motivo das horas extras (obrigatório)';
+    placeholderDescricao = 'Ex: cobrir falta, evento no cliente, limpeza extra...';
+  } else if (descontoOutros) {
+    labelDescricao = 'Motivo do desconto (obrigatório)';
+    placeholderDescricao = 'Descreva o motivo do desconto...';
+  } else if (ehDesconto) {
+    labelDescricao = 'Observação (opcional)';
+  }
+  document.querySelector('label[for="registro-descricao"]').textContent = labelDescricao;
+  document.getElementById('registro-descricao').placeholder = placeholderDescricao;
   document.getElementById('campo-substituto').hidden = !mostraSubstituto;
   document.getElementById('campo-substituto-manual').hidden = !mostraSubstituto;
 
@@ -820,6 +844,8 @@ async function abrirModalRegistro() {
   const selectTipo = document.getElementById('registro-tipo');
   selectTipo.disabled = false;
   selectTipo.innerHTML = TIPOS_EVENTO.map((t) => `<option value="${t.chave}">${t.label}</option>`).join('');
+  document.getElementById('registro-categoria-desconto').innerHTML =
+    '<option value="">Selecione...</option>' + TIPOS_DESCONTO.map((t) => `<option value="${t.chave}">${t.label}</option>`).join('');
 
   const colegas = await Shell.chamarApi(`/colaboradores-dados?empresa_id=${colaboradorAtual.empresa_id}&status_filtro=ativo`);
   const selectSubstituto = document.getElementById('registro-substituto');
@@ -849,6 +875,9 @@ async function abrirModalEditarEvento(evento) {
   selectTipo.disabled = false;
   selectTipo.innerHTML = TIPOS_EVENTO.map((t) => `<option value="${t.chave}">${t.label}</option>`).join('');
   selectTipo.value = evento.tipo;
+  document.getElementById('registro-categoria-desconto').innerHTML =
+    '<option value="">Selecione...</option>' + TIPOS_DESCONTO.map((t) => `<option value="${t.chave}">${t.label}</option>`).join('');
+  document.getElementById('registro-categoria-desconto').value = evento.categoria_desconto || '';
 
   const colegas = await Shell.chamarApi(`/colaboradores-dados?empresa_id=${colaboradorAtual.empresa_id}&status_filtro=ativo`);
   const selectSubstituto = document.getElementById('registro-substituto');
@@ -863,6 +892,7 @@ async function abrirModalEditarEvento(evento) {
   document.getElementById('registro-data-inicio').value = evento.data_inicio || '';
   document.getElementById('registro-data-fim').value = evento.data_fim || '';
   document.getElementById('registro-horas').value = evento.horas ?? '';
+  document.getElementById('registro-valor').value = evento.valor ?? '';
   if (evento.colaborador_relacionado_id) {
     selectSubstituto.value = evento.colaborador_relacionado_id;
   } else if (evento.colaborador_relacionado_nome) {
@@ -891,6 +921,8 @@ async function enviarRegistro(evento) {
   const horas = tipoSelecionado === 'horas_falta' || tipoSelecionado === 'horas_extras'
     ? document.getElementById('registro-horas').value
     : '';
+  const valorDesconto = tipoSelecionado === 'desconto' ? document.getElementById('registro-valor').value : '';
+  const categoriaDesconto = tipoSelecionado === 'desconto' ? document.getElementById('registro-categoria-desconto').value : '';
 
   botao.disabled = true;
   botao.textContent = 'Salvando...';
@@ -905,6 +937,8 @@ async function enviarRegistro(evento) {
         colaborador_relacionado_id: substituto ? Number(substituto) : null,
         colaborador_relacionado_nome_manual: substitutoManual || null,
         horas: horas ? Number(horas) : null,
+        valor: valorDesconto ? Number(valorDesconto) : null,
+        categoria_desconto: categoriaDesconto || null,
       };
       await Shell.chamarApi(`/colaboradores-dados/eventos/${eventoIdEmEdicao}`, { method: 'PATCH', body: corpo });
       const arquivoEdicao = document.getElementById('registro-arquivo');
@@ -920,6 +954,8 @@ async function enviarRegistro(evento) {
       if (dataInicio) formData.append('data_inicio', dataInicio);
       if (dataFim) formData.append('data_fim', dataFim);
       if (horas) formData.append('horas', horas);
+      if (valorDesconto) formData.append('valor', valorDesconto);
+      if (categoriaDesconto) formData.append('categoria_desconto', categoriaDesconto);
       if (substitutoManual) {
         formData.append('colaborador_relacionado_nome_manual', substitutoManual);
       } else if (substituto) {
@@ -987,6 +1023,7 @@ function renderizarTimeline(eventos) {
               ${e.data_inicio ? `<span class="meta">${periodo}</span>` : ''}
               ${e.tipo === 'horas_falta' && e.horas ? `<span class="meta"><strong>${formatarHorasFalta(e.horas)}</strong> de falta</span>` : ''}
               ${e.tipo === 'horas_extras' && e.horas ? `<span class="meta"><strong>${formatarHorasFalta(e.horas)}</strong> extras</span>` : ''}
+              ${e.tipo === 'desconto' ? `<span class="meta">${e.categoria_desconto_label || ''}${e.valor ? ` · <strong>${Number(e.valor).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</strong>` : ''}</span>` : ''}
             </div>
             ${e.descricao ? `<div class="descricao">${e.descricao}</div>` : ''}
             ${linhaRelacionado}
@@ -1271,6 +1308,7 @@ async function iniciar() {
 
     colaboradorAtual = colaborador;
     TIPOS_EVENTO = tiposEvento.tipos;
+    TIPOS_DESCONTO = tiposEvento.tipos_desconto || [];
 
     renderizarHeaderColaborador();
 

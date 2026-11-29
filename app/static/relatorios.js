@@ -81,13 +81,14 @@ function montarBarras(itens, chaveLabel, chaveValor) {
 function trocarAba(aba) {
   abaAtual = aba;
   diaSemanaFiltroPostosVagos = null;
-  clienteSelecionadoEstabilidade = null;
   document.querySelectorAll('.tab-relatorio').forEach((botao) => {
     botao.classList.toggle('ativa', botao.dataset.aba === aba);
   });
-  document.getElementById('campo-select-cliente').hidden = aba !== 'cliente' && aba !== 'horas-extras';
-  document.getElementById('campo-select-colaborador').hidden = aba !== 'colaborador' && aba !== 'faltas' && aba !== 'horas-extras' && aba !== 'estoque';
-  document.getElementById('campo-select-empresa').hidden = aba !== 'horas-extras';
+  document.getElementById('campo-select-cliente').hidden = aba !== 'cliente' && aba !== 'horas-extras' && aba !== 'descontos';
+  document.getElementById('campo-select-colaborador').hidden =
+    aba !== 'colaborador' && aba !== 'faltas' && aba !== 'horas-extras' && aba !== 'descontos' && aba !== 'estoque';
+  document.getElementById('campo-select-empresa').hidden = aba !== 'horas-extras' && aba !== 'descontos';
+  document.getElementById('campo-select-categoria-desconto').hidden = aba !== 'descontos';
   document.getElementById('campo-select-tipo-custo').hidden = aba !== 'custos';
   document.getElementById('filtros-geral').hidden = aba === 'postos-vagos';
   atualizarModoListaColaboradores();
@@ -261,6 +262,82 @@ function parametrosHorasExtras() {
   return params;
 }
 
+function parametrosDescontos() {
+  const params = parametrosHorasExtras();
+  const categoria = document.getElementById('filtro-categoria-desconto').value;
+  if (categoria) params.set('categoria', categoria);
+  return params;
+}
+
+let categoriasDescontoPopuladas = false;
+
+function popularFiltroCategoriaDesconto(tipos) {
+  if (categoriasDescontoPopuladas || !tipos) return;
+  document.getElementById('filtro-categoria-desconto').innerHTML =
+    '<option value="">Todos</option>' + tipos.map((t) => `<option value="${t.chave}">${escaparHtml(t.label)}</option>`).join('');
+  categoriasDescontoPopuladas = true;
+}
+
+function renderizarDescontos(dados) {
+  const container = document.getElementById('relatorio-conteudo');
+
+  const linhasCategoria = dados.por_categoria
+    .map((c) => `<tr><td>${escaparHtml(c.label)}</td><td>${c.quantidade}</td><td><strong>${formatarMoeda(c.total_valor)}</strong></td></tr>`)
+    .join('');
+
+  const gruposHtml = dados.por_colaborador
+    .map((g) => {
+      const linhasEventos = g.eventos
+        .map(
+          (e) => `
+          <tr>
+            <td>${formatarDataBR(e.data)}</td>
+            <td>${escaparHtml(e.categoria_label)}</td>
+            <td><strong>${formatarMoeda(e.valor)}</strong></td>
+            <td>${escaparHtml(e.motivo)}</td>
+            <td>${escaparHtml(e.registrado_por)}</td>
+          </tr>
+        `
+        )
+        .join('');
+
+      return `
+        <div style="margin-bottom: 28px; break-inside: avoid;">
+          <div style="display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px;">
+            <strong style="font-size: 15px;">${escaparHtml(g.colaborador_nome)}</strong>
+            <span class="meta">${escaparHtml(g.cargo || 'Cargo não informado')} · ${escaparHtml(g.empresa_nome || '')}${g.cliente_nome ? ` · ${escaparHtml(g.cliente_nome)}` : ''}</span>
+            <span class="meta" style="margin-left: auto;">Total: <strong>${formatarMoeda(g.total_valor)}</strong> em ${g.eventos.length} lançamento(s)</span>
+          </div>
+          <div class="table-scroll-wrapper"><table class="table-list">
+            <thead><tr><th>Data</th><th>Tipo de desconto</th><th>Valor</th><th>Motivo / observação</th><th>Registrado por</th></tr></thead>
+            <tbody>${linhasEventos}</tbody>
+          </table></div>
+        </div>
+      `;
+    })
+    .join('');
+
+  container.innerHTML = `
+    <div class="meta" style="margin-bottom: 20px;">Período: ${formatarDataBR(dados.periodo.inicio)} até ${formatarDataBR(dados.periodo.fim)}</div>
+
+    <div class="kpi-grid">
+      <div class="kpi-card"><div class="label">total descontado</div><div class="value">${formatarMoeda(dados.total_valor)}</div></div>
+      <div class="kpi-card"><div class="label">lançamentos</div><div class="value">${dados.total_lancamentos}</div></div>
+      <div class="kpi-card"><div class="label">colaboradores com desconto</div><div class="value">${dados.colaboradores_com_desconto}</div></div>
+    </div>
+
+    <div class="section-title" style="margin-top: 30px;">Por tipo de desconto</div>
+    ${
+      dados.por_categoria.length > 0
+        ? `<div class="table-scroll-wrapper"><table class="table-list"><thead><tr><th>Tipo</th><th>Lançamentos</th><th>Total</th></tr></thead><tbody>${linhasCategoria}</tbody></table></div>`
+        : '<div class="empty-state">Sem descontos no período.</div>'
+    }
+
+    <div class="section-title" style="margin-top: 30px;">Detalhamento por colaborador</div>
+    ${dados.por_colaborador.length > 0 ? gruposHtml : '<div class="empty-state">Nenhum desconto registrado nesse período.</div>'}
+  `;
+}
+
 async function carregarListasSelect() {
   if (!clientesCache) {
     clientesCache = await Shell.chamarApi('/clientes-dados');
@@ -420,12 +497,6 @@ function renderizarPorColaborador(dados) {
 }
 
 let diaSemanaFiltroPostosVagos = null;
-let clienteSelecionadoEstabilidade = null;
-
-function formatarDataCurta(isoString) {
-  const [, mes, dia] = isoString.split('-');
-  return `${dia}/${mes}`;
-}
 
 function renderizarPostosVagos(dados) {
   const container = document.getElementById('relatorio-conteudo');
@@ -490,119 +561,6 @@ function renderizarPostosVagos(dados) {
       renderizarPostosVagos(dados);
     });
   });
-}
-
-function classificarRisco(cliente) {
-  if (cliente.encerrados >= 3) return { chave: 'alto', label: 'Alto risco' };
-  if (cliente.encerrados >= 1) return { chave: 'atencao', label: 'Atenção' };
-  return { chave: 'estavel', label: 'Estável' };
-}
-
-function renderizarEstabilidadePosto(dados) {
-  const container = document.getElementById('relatorio-conteudo');
-
-  const clienteMaisCritico = dados.por_cliente.find((c) => c.encerrados > 0);
-
-  // Heatmap de atividade: um quadrado por dia, intensidade proporcional ao volume de eventos.
-  const maiorDia = Math.max(...dados.por_dia.map((d) => d.total), 1);
-  const heatmapHtml = dados.por_dia
-    .map((d) => {
-      const opacidade = d.total === 0 ? 0 : 0.22 + 0.78 * (d.total / maiorDia);
-      const estilo = d.total === 0 ? '' : `style="background: rgba(125, 95, 17, ${opacidade.toFixed(2)})"`;
-      return `<div class="heatmap-dia" ${estilo} title="${formatarDataBR(d.data)} · ${d.total} evento${d.total === 1 ? '' : 's'}"></div>`;
-    })
-    .join('');
-
-  // Cards de rotatividade por cliente: barra empilhada iniciado/encerrado/editado + selo de risco.
-  const cardsClienteHtml = dados.por_cliente
-    .map((c) => {
-      const risco = classificarRisco(c);
-      const selecionado = clienteSelecionadoEstabilidade === c.cliente_id;
-      const pct = (n) => (c.total_eventos > 0 ? (n / c.total_eventos) * 100 : 0);
-      return `
-      <button type="button" class="posto-card ${selecionado ? 'selecionado' : ''}" data-cliente-id="${c.cliente_id}">
-        <div class="posto-card-topo">
-          <span class="posto-card-nome">${c.cliente_nome}</span>
-          <span class="risco-badge ${risco.chave}">${risco.label}</span>
-        </div>
-        <div class="posto-card-barra">
-          <span class="seg-encerrado" style="width:${pct(c.encerrados)}%"></span>
-          <span class="seg-editado" style="width:${pct(c.editados)}%"></span>
-          <span class="seg-iniciado" style="width:${pct(c.iniciados)}%"></span>
-        </div>
-        <div class="posto-card-legenda">
-          <span>${c.encerrados} encerrado${c.encerrados === 1 ? '' : 's'}</span>
-          <span>${c.editados} edição${c.editados === 1 ? '' : 'ões'}</span>
-          <span>${c.iniciados} iniciado${c.iniciados === 1 ? '' : 's'}</span>
-        </div>
-      </button>
-    `;
-    })
-    .join('');
-
-  const eventosFiltrados = clienteSelecionadoEstabilidade
-    ? dados.eventos.filter((e) => e.cliente_id === clienteSelecionadoEstabilidade)
-    : dados.eventos;
-
-  const timelineHtml = eventosFiltrados
-    .map(
-      (e) => `
-      <div class="timeline-item">
-        <div class="data-col">${formatarDataCurta(e.data.slice(0, 10))}</div>
-        <div class="conteudo">
-          <div class="linha-topo">
-            <span class="evento-tipo-badge ${e.tipo_evento}">${e.tipo_evento_label}</span>
-            <span class="tipo-label"><a href="/cliente-detalhe?id=${e.cliente_id}">${e.cliente_nome}</a> · ${e.colaborador_nome}</span>
-          </div>
-          ${e.motivo ? `<div class="descricao">${e.motivo}</div>` : ''}
-          <div class="meta">Registrado por ${e.registrado_por_nome}</div>
-        </div>
-      </div>
-    `
-    )
-    .join('');
-
-  container.innerHTML = `
-    <div class="kpi-grid">
-      <div class="kpi-card"><div class="kpi-card-icon">${Shell.icone('mapa-servico')}</div><div><div class="label">eventos no período</div><div class="value">${dados.total_eventos}</div></div></div>
-      <div class="kpi-card"><div class="kpi-card-icon">${Shell.icone('clientes')}</div><div><div class="label">clientes com troca</div><div class="value">${dados.por_cliente.length}</div></div></div>
-      <div class="kpi-card ${clienteMaisCritico ? 'destaque' : ''}"><div class="kpi-card-icon">${Shell.icone('ocorrencias')}</div><div><div class="label">posto mais instável</div><div class="value" style="font-size: 18px;">${clienteMaisCritico ? clienteMaisCritico.cliente_nome : '—'}</div></div></div>
-    </div>
-
-    <div class="section-title" style="margin-top: 30px;">Atividade no período</div>
-    ${
-      dados.por_dia.length > 0
-        ? `<div class="heatmap-atividade">${heatmapHtml}</div>
-           <div class="heatmap-legenda"><span>menos</span><div class="heatmap-dia"></div><div class="heatmap-dia" style="background: rgba(125, 95, 17, 0.35)"></div><div class="heatmap-dia" style="background: rgba(125, 95, 17, 0.65)"></div><div class="heatmap-dia" style="background: rgba(125, 95, 17, 1)"></div><span>mais</span></div>`
-        : '<div class="empty-state">Sem eventos no período.</div>'
-    }
-
-    <div class="section-title">Rotatividade por cliente ${clienteSelecionadoEstabilidade ? '<button type="button" class="btn-ghost" id="btn-limpar-selecao-cliente" style="margin-left: 10px; padding: 3px 10px; font-size: 11.5px;">Ver todos</button>' : ''}</div>
-    ${
-      dados.por_cliente.length > 0
-        ? `<div class="posto-grid">${cardsClienteHtml}</div>`
-        : '<div class="empty-state">Nenhum evento no período.</div>'
-    }
-
-    <div class="section-title" style="margin-top: 30px;">${clienteSelecionadoEstabilidade ? `Eventos · ${dados.por_cliente.find((c) => c.cliente_id === clienteSelecionadoEstabilidade)?.cliente_nome || ''}` : 'Últimos eventos'}</div>
-    ${eventosFiltrados.length > 0 ? timelineHtml : '<div class="empty-state">Nenhum evento nesse filtro.</div>'}
-  `;
-
-  container.querySelectorAll('.posto-card').forEach((botao) => {
-    botao.addEventListener('click', () => {
-      const id = Number(botao.dataset.clienteId);
-      clienteSelecionadoEstabilidade = clienteSelecionadoEstabilidade === id ? null : id;
-      renderizarEstabilidadePosto(dados);
-    });
-  });
-  const botaoLimpar = document.getElementById('btn-limpar-selecao-cliente');
-  if (botaoLimpar) {
-    botaoLimpar.addEventListener('click', (evento) => {
-      evento.stopPropagation();
-      clienteSelecionadoEstabilidade = null;
-      renderizarEstabilidadePosto(dados);
-    });
-  }
 }
 
 function renderizarCustosDiarios(dados) {
@@ -907,11 +865,14 @@ async function carregarRelatorio() {
       if (dados === null) return;
       dadosAtuais = dados;
       renderizarPostosVagos(dados);
-    } else if (abaAtual === 'estabilidade') {
-      const dados = await Shell.chamarApi(`/relatorios-dados/estabilidade-posto?${params.toString()}`);
+    } else if (abaAtual === 'descontos') {
+      await carregarListasSelect();
+      await popularFiltroEmpresa();
+      const dados = await Shell.chamarApi(`/relatorios-dados/descontos?${parametrosDescontos().toString()}`);
       if (dados === null) return;
+      popularFiltroCategoriaDesconto(dados.tipos_desconto);
       dadosAtuais = dados;
-      renderizarEstabilidadePosto(dados);
+      renderizarDescontos(dados);
     }
   } catch (erro) {
     if (erro.status === 403) {
@@ -974,6 +935,15 @@ function exportarCSV() {
 
   if (abaAtual === 'custos') {
     exportarCoberturaExcel();
+    return;
+  }
+
+  if (abaAtual === 'descontos') {
+    const params = parametrosDescontos();
+    baixarArquivoAutenticado(
+      `/relatorios-dados/descontos/exportar-excel?${params.toString()}`,
+      `descontos-${params.get('data_inicio') || 'inicio'}-a-${params.get('data_fim') || 'hoje'}.xlsx`
+    );
     return;
   }
 
@@ -1053,15 +1023,6 @@ function exportarCSV() {
       ['Data', 'Quem lançou', 'Tipo', 'Valor', 'Reembolsar para', 'Pix', 'Cliente', 'Status'],
       linhas
     );
-  } else if (abaAtual === 'estabilidade') {
-    const linhas = dadosAtuais.eventos.map((e) => [
-      formatarDataBR(e.data.slice(0, 10)), e.cliente_nome, e.colaborador_nome, e.tipo_evento_label, e.motivo || '', e.registrado_por_nome,
-    ]);
-    baixarCSV(
-      'relatorio-estabilidade-posto.csv',
-      ['Data', 'Cliente', 'Colaborador', 'Evento', 'Motivo', 'Registrado por'],
-      linhas
-    );
   }
 }
 
@@ -1094,6 +1055,7 @@ document.getElementById('lista-limpar-filtros').addEventListener('click', () => 
 });
 document.getElementById('filtro-tipo-custo').addEventListener('change', carregarRelatorio);
 document.getElementById('filtro-empresa').addEventListener('change', carregarRelatorio);
+document.getElementById('filtro-categoria-desconto').addEventListener('change', carregarRelatorio);
 document.getElementById('btn-exportar-pdf').addEventListener('click', () => window.print());
 document.getElementById('btn-exportar-csv').addEventListener('click', exportarCSV);
 

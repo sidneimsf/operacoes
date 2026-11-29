@@ -399,12 +399,36 @@ TIPOS_EVENTO_COLABORADOR = [
     {"chave": "falta", "label": "Falta"},
     {"chave": "horas_falta", "label": "Horas falta"},
     {"chave": "horas_extras", "label": "Horas extras"},
+    {"chave": "desconto", "label": "Desconto"},
     {"chave": "cobertura", "label": "Cobriu falta"},
     {"chave": "ferias", "label": "Férias"},
     {"chave": "advertencia", "label": "Advertência"},
     {"chave": "outros", "label": "Outros"},
 ]
 CHAVES_TIPO_EVENTO_VALIDAS = {t["chave"] for t in TIPOS_EVENTO_COLABORADOR}
+
+# Categorias do lancamento "desconto" (descontado do colaborador na folha)
+TIPOS_DESCONTO = [
+    {"chave": "adiantamento_salarial", "label": "Adiantamento salarial"},
+    {"chave": "segunda_via_va", "label": "Segunda via VA"},
+    {"chave": "segunda_via_vt", "label": "Segunda via VT"},
+    {"chave": "metlife", "label": "Metlife"},
+    {"chave": "multa_transito", "label": "Multa de trânsito"},
+    {"chave": "outros", "label": "Outros"},
+]
+CHAVES_TIPO_DESCONTO_VALIDAS = {t["chave"] for t in TIPOS_DESCONTO}
+LABELS_TIPO_DESCONTO = {t["chave"]: t["label"] for t in TIPOS_DESCONTO}
+
+
+def _validar_desconto(categoria: str | None, valor: float | None, descricao: str | None) -> tuple[str, float]:
+    """Desconto: categoria valida, valor maior que zero e, em "outros", o motivo."""
+    if categoria not in CHAVES_TIPO_DESCONTO_VALIDAS:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Selecione o tipo de desconto")
+    if valor is None or valor <= 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Informe o valor do desconto")
+    if categoria == "outros" and not (descricao or "").strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Informe o motivo do desconto")
+    return categoria, round(valor, 2)
 
 
 def _validar_horas_falta(horas: float | None) -> float:
@@ -1449,7 +1473,10 @@ def resumo_colaboradores(db: Session = Depends(get_db), usuario: Usuario = Depen
 def tipos_evento_colaborador(usuario: Usuario = Depends(usuario_atual)):
     # "cobertura" nao aparece como opcao selecionavel - e' gerado automaticamente
     # quando alguem registra uma falta apontando quem cobriu.
-    return {"tipos": [t for t in TIPOS_EVENTO_COLABORADOR if t["chave"] != "cobertura"]}
+    return {
+        "tipos": [t for t in TIPOS_EVENTO_COLABORADOR if t["chave"] != "cobertura"],
+        "tipos_desconto": TIPOS_DESCONTO,
+    }
 
 
 def serializar_evento_colaborador(e: ColaboradorEvento) -> dict:
@@ -1464,6 +1491,9 @@ def serializar_evento_colaborador(e: ColaboradorEvento) -> dict:
         "colaborador_relacionado_nome": (e.colaborador_relacionado.nome if e.colaborador_relacionado else None) or e.colaborador_relacionado_nome_manual,
         "colaborador_relacionado_nome_manual": e.colaborador_relacionado_nome_manual,
         "horas": e.horas,
+        "valor": e.valor,
+        "categoria_desconto": e.categoria_desconto,
+        "categoria_desconto_label": LABELS_TIPO_DESCONTO.get(e.categoria_desconto) if e.categoria_desconto else None,
         "tem_arquivo": e.arquivo_path is not None,
         "arquivo_nome_original": e.arquivo_nome_original,
         "registrado_por": e.registrado_por.nome,
@@ -1606,6 +1636,8 @@ def criar_evento_colaborador(
     colaborador_relacionado_id: int | None = Form(None),
     colaborador_relacionado_nome_manual: str | None = Form(None),
     horas: float | None = Form(None),
+    valor: float | None = Form(None),
+    categoria_desconto: str | None = Form(None),
     arquivo: UploadFile | None = File(None),
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(usuario_atual),
@@ -1615,8 +1647,15 @@ def criar_evento_colaborador(
     if tipo not in CHAVES_TIPO_EVENTO_VALIDAS or tipo == "cobertura":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Tipo de evento invalido")
 
-    if tipo in ("atestado", "falta", "ferias", "horas_falta", "horas_extras") and not data_inicio:
+    if tipo in ("atestado", "falta", "ferias", "horas_falta", "horas_extras", "desconto") and not data_inicio:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Informe a data")
+
+    # desconto e de um dia so: guarda categoria e valor
+    if tipo == "desconto":
+        categoria_desconto, valor = _validar_desconto(categoria_desconto, valor, descricao)
+        data_fim = None
+    else:
+        categoria_desconto, valor = None, None
 
     if tipo == "horas_extras" and not (descricao or "").strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Informe o motivo das horas extras")
@@ -1676,6 +1715,8 @@ def criar_evento_colaborador(
         colaborador_relacionado_id=colaborador_relacionado_id,
         colaborador_relacionado_nome_manual=(colaborador_relacionado_nome_manual or "").strip() or None,
         horas=horas,
+        valor=valor,
+        categoria_desconto=categoria_desconto,
         arquivo_path=arquivo_path_salvo,
         arquivo_nome_original=arquivo_nome_original,
         registrado_por_id=usuario.id,
@@ -1753,10 +1794,19 @@ def editar_evento_colaborador(
         evento.data_fim = None
     else:
         evento.horas = None
-    if tipo_final in ("atestado", "falta", "ferias", "horas_falta", "horas_extras") and evento.data_inicio is None:
+    if tipo_final in ("atestado", "falta", "ferias", "horas_falta", "horas_extras", "desconto") and evento.data_inicio is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Informe a data")
     if tipo_final == "horas_extras" and not evento.descricao:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Informe o motivo das horas extras")
+    if tipo_final == "desconto":
+        evento.categoria_desconto, evento.valor = _validar_desconto(
+            campos.get("categoria_desconto", evento.categoria_desconto),
+            campos["valor"] if "valor" in campos else evento.valor,
+            evento.descricao,
+        )
+        evento.data_fim = None
+    else:
+        evento.categoria_desconto, evento.valor = None, None
     if tipo_final == "falta" and evento.data_fim is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Informe a data final da falta")
     if tipo_final == "falta" and evento.data_fim < evento.data_inicio:
@@ -5019,6 +5069,190 @@ def exportar_horas_extras_excel(
     buffer.seek(0)
     periodo = dados["periodo"]
     nome_arquivo = f"horas-extras-{periodo['inicio']}-a-{periodo['fim']}.xlsx"
+    return StreamingResponse(
+        buffer,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{nome_arquivo}"'},
+    )
+
+
+def _consultar_descontos(
+    db: Session,
+    data_inicio: str | None,
+    data_fim: str | None,
+    colaborador_id: int | None,
+    cliente_id: int | None,
+    empresa_id: int | None,
+    categoria: str | None,
+) -> dict:
+    """Lancamentos de desconto no periodo, agrupados por colaborador.
+    Usado pela tela e pela exportacao em Excel (mesmos filtros)."""
+    hoje = date.today()
+    inicio = date.fromisoformat(data_inicio) if data_inicio else date(hoje.year, hoje.month, 1)
+    fim = date.fromisoformat(data_fim) if data_fim else hoje
+    if inicio > fim:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Data inicial nao pode ser depois da final")
+
+    data_referencia = func.coalesce(ColaboradorEvento.data_inicio, func.date(ColaboradorEvento.criado_em))
+    query = (
+        db.query(ColaboradorEvento)
+        .join(Colaborador, Colaborador.id == ColaboradorEvento.colaborador_id)
+        .filter(
+            ColaboradorEvento.tipo == "desconto",
+            data_referencia.between(inicio, fim),
+        )
+    )
+    if colaborador_id is not None:
+        query = query.filter(ColaboradorEvento.colaborador_id == colaborador_id)
+    if cliente_id is not None:
+        query = query.filter(Colaborador.cliente_id == cliente_id)
+    if empresa_id is not None:
+        query = query.filter(Colaborador.empresa_id == empresa_id)
+    if categoria:
+        query = query.filter(ColaboradorEvento.categoria_desconto == categoria)
+
+    eventos = query.order_by(data_referencia.asc()).all()
+
+    por_colaborador: dict[int, dict] = {}
+    por_categoria: dict[str, dict] = {
+        t["chave"]: {"chave": t["chave"], "label": t["label"], "quantidade": 0, "total_valor": 0.0} for t in TIPOS_DESCONTO
+    }
+    for e in eventos:
+        c = e.colaborador
+        if c.id not in por_colaborador:
+            por_colaborador[c.id] = {
+                "colaborador_id": c.id,
+                "colaborador_nome": c.nome,
+                "empresa_nome": c.empresa.nome if c.empresa else None,
+                "cliente_nome": c.cliente.nome if c.cliente else None,
+                "cargo": c.cargo,
+                "total_valor": 0.0,
+                "eventos": [],
+            }
+        grupo = por_colaborador[c.id]
+        grupo["total_valor"] += e.valor or 0
+        if e.categoria_desconto in por_categoria:
+            por_categoria[e.categoria_desconto]["quantidade"] += 1
+            por_categoria[e.categoria_desconto]["total_valor"] += e.valor or 0
+        data_evento = e.data_inicio if e.data_inicio else e.criado_em.date()
+        grupo["eventos"].append(
+            {
+                "data": data_evento.isoformat(),
+                "categoria": e.categoria_desconto,
+                "categoria_label": LABELS_TIPO_DESCONTO.get(e.categoria_desconto, "—"),
+                "valor": e.valor or 0,
+                "motivo": e.descricao or "—",
+                "registrado_por": e.registrado_por.nome,
+            }
+        )
+
+    lista = sorted(por_colaborador.values(), key=lambda g: g["colaborador_nome"])
+    for g in lista:
+        g["total_valor"] = round(g["total_valor"], 2)
+    categorias = [c for c in por_categoria.values() if c["quantidade"] > 0]
+    for c in categorias:
+        c["total_valor"] = round(c["total_valor"], 2)
+
+    return {
+        "periodo": {"inicio": inicio.isoformat(), "fim": fim.isoformat()},
+        "total_valor": round(sum(g["total_valor"] for g in lista), 2),
+        "total_lancamentos": len(eventos),
+        "colaboradores_com_desconto": len(lista),
+        "por_categoria": categorias,
+        "por_colaborador": lista,
+    }
+
+
+@app.get("/relatorios-dados/descontos")
+def relatorio_descontos(
+    data_inicio: str | None = None,
+    data_fim: str | None = None,
+    colaborador_id: int | None = None,
+    cliente_id: int | None = None,
+    empresa_id: int | None = None,
+    categoria: str | None = None,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("relatorios")),
+):
+    dados = _consultar_descontos(db, data_inicio, data_fim, colaborador_id, cliente_id, empresa_id, categoria)
+    dados["tipos_desconto"] = TIPOS_DESCONTO
+    return dados
+
+
+@app.get("/relatorios-dados/descontos/exportar-excel")
+def exportar_descontos_excel(
+    data_inicio: str | None = None,
+    data_fim: str | None = None,
+    colaborador_id: int | None = None,
+    cliente_id: int | None = None,
+    empresa_id: int | None = None,
+    categoria: str | None = None,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("relatorios")),
+):
+    """Mesmo relatorio da tela (mesmos filtros) em .xlsx: uma aba com o
+    resumo por colaborador e outra com cada desconto."""
+    dados = _consultar_descontos(db, data_inicio, data_fim, colaborador_id, cliente_id, empresa_id, categoria)
+    fonte_cabecalho = Font(name="Calibri", size=11, bold=True)
+    formato_moeda = '"R$" #,##0.00'
+
+    def montar_cabecalho(ws, cabecalhos, larguras):
+        for col_idx, titulo in enumerate(cabecalhos, start=1):
+            celula = ws.cell(row=1, column=col_idx, value=titulo)
+            celula.font = fonte_cabecalho
+            celula.alignment = Alignment(horizontal="center", vertical="center")
+            ws.column_dimensions[get_column_letter(col_idx)].width = larguras[col_idx - 1]
+        ws.freeze_panes = "A2"
+
+    wb = Workbook()
+
+    # Aba 1: somatorio por colaborador
+    ws_resumo = wb.active
+    ws_resumo.title = "Resumo"
+    cab_resumo = ["Colaborador", "Empresa", "Cliente", "Cargo", "Lançamentos", "Total descontado"]
+    montar_cabecalho(ws_resumo, cab_resumo, [40, 14, 34, 26, 13, 18])
+    linha = 2
+    for g in dados["por_colaborador"]:
+        valores = [g["colaborador_nome"], g["empresa_nome"], g["cliente_nome"], g["cargo"], len(g["eventos"]), g["total_valor"]]
+        for col_idx, valor in enumerate(valores, start=1):
+            celula = ws_resumo.cell(row=linha, column=col_idx, value=valor)
+            if col_idx == 6:
+                celula.number_format = formato_moeda
+        linha += 1
+    if dados["por_colaborador"]:
+        ws_resumo.auto_filter.ref = f"A1:{get_column_letter(len(cab_resumo))}{linha - 1}"
+    ws_resumo.cell(row=linha + 1, column=5, value="Total").font = fonte_cabecalho
+    celula_total = ws_resumo.cell(row=linha + 1, column=6, value=dados["total_valor"])
+    celula_total.font = fonte_cabecalho
+    celula_total.number_format = formato_moeda
+
+    # Aba 2: cada desconto
+    ws_det = wb.create_sheet("Descontos")
+    cab_det = ["Data", "Colaborador", "Empresa", "Cliente", "Tipo de desconto", "Valor", "Motivo", "Registrado por"]
+    montar_cabecalho(ws_det, cab_det, [12, 40, 14, 34, 24, 14, 45, 24])
+    linha = 2
+    for g in dados["por_colaborador"]:
+        for e in g["eventos"]:
+            valores = [
+                date.fromisoformat(e["data"]), g["colaborador_nome"], g["empresa_nome"], g["cliente_nome"],
+                e["categoria_label"], e["valor"], e["motivo"], e["registrado_por"],
+            ]
+            for col_idx, valor in enumerate(valores, start=1):
+                celula = ws_det.cell(row=linha, column=col_idx, value=valor)
+                if col_idx == 1:
+                    celula.number_format = "dd/mm/yyyy"
+                    celula.alignment = Alignment(horizontal="center")
+                elif col_idx == 6:
+                    celula.number_format = formato_moeda
+            linha += 1
+    if linha > 2:
+        ws_det.auto_filter.ref = f"A1:{get_column_letter(len(cab_det))}{linha - 1}"
+
+    buffer = BytesIO()
+    wb.save(buffer)
+    buffer.seek(0)
+    periodo = dados["periodo"]
+    nome_arquivo = f"descontos-{periodo['inicio']}-a-{periodo['fim']}.xlsx"
     return StreamingResponse(
         buffer,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
