@@ -5357,11 +5357,6 @@ def exportar_descontos_excel(
     borda_fina = Side(style="thin", color="BFBFBF")
     borda = Border(left=borda_fina, right=borda_fina, top=borda_fina, bottom=borda_fina)
 
-    def cpf_formatado(cpf: str | None) -> str | None:
-        if cpf and len(cpf) == 11 and cpf.isdigit():
-            return f"{cpf[:3]}.{cpf[3:6]}.{cpf[6:9]}-{cpf[9:]}"
-        return cpf
-
     def competencia_de(e: dict) -> str:
         return e["competencia"] or date.fromisoformat(e["data"]).strftime("%m/%Y")
 
@@ -5428,59 +5423,84 @@ def exportar_descontos_excel(
     # ---- Aba 1: Resumo (colaborador x competencia, uma coluna por tipo) ----
     ws = wb.active
     ws.title = "Resumo"
-    cab = ["Competência", "Registro", "Colaborador", "CPF", "Empresa", "Cliente"] + [t["label"] for t in tipos_colunas] + ["Total descontado"]
-    larguras = [12, 10, 38, 16, 12, 30] + [15] * len(tipos_colunas) + [17]
-    primeira_moeda = 7
-    colunas_moeda = set(range(primeira_moeda, len(cab) + 1))
+    # colunas: identificacao, um valor por tipo (com o motivo logo depois de "Outros") e o total
+    colunas = [("Competência", 12, None), ("Registro", 10, None), ("Colaborador", 38, None), ("Empresa", 12, None)]
+    for t in tipos_colunas:
+        colunas.append((t["label"], 15, ("valor", t["chave"])))
+        if t["chave"] == "outros":
+            colunas.append(("Motivo (Outros)", 40, ("motivo_outros", None)))
+    colunas.append(("Total descontado", 17, ("total", None)))
+    cab = [c[0] for c in colunas]
+    colunas_moeda = {i for i, c in enumerate(colunas, start=1) if c[2] and c[2][0] in ("valor", "total")}
+    coluna_motivo = next((i for i, c in enumerate(colunas, start=1) if c[2] and c[2][0] == "motivo_outros"), None)
     linha_cab = escrever_titulo(ws, "Relatório de descontos dos colaboradores", len(cab))
-    escrever_cabecalho(ws, linha_cab, cab, larguras)
+    escrever_cabecalho(ws, linha_cab, cab, [c[1] for c in colunas])
 
     linhas_resumo: dict[tuple[str, int], dict] = {}
     for g in dados["por_colaborador"]:
         for e in g["eventos"]:
             chave = (competencia_de(e), g["colaborador_id"])
             if chave not in linhas_resumo:
-                linhas_resumo[chave] = {"grupo": g, "por_tipo": {t["chave"]: 0.0 for t in TIPOS_DESCONTO}}
+                linhas_resumo[chave] = {"grupo": g, "por_tipo": {t["chave"]: 0.0 for t in TIPOS_DESCONTO}, "motivos_outros": []}
             linhas_resumo[chave]["por_tipo"][e["categoria"]] = linhas_resumo[chave]["por_tipo"].get(e["categoria"], 0.0) + e["valor"]
+            if e["categoria"] == "outros":
+                linhas_resumo[chave]["motivos_outros"].append(e)
+
+    def valores_da_linha(inicio_linha: list, por_tipo: dict, motivo: str | None) -> list:
+        valores = list(inicio_linha)
+        for _, _, tipo in colunas[4:]:
+            if tipo[0] == "valor":
+                valores.append(round(por_tipo[tipo[1]], 2))
+            elif tipo[0] == "motivo_outros":
+                valores.append(motivo)
+            else:
+                valores.append(round(sum(por_tipo[t["chave"]] for t in tipos_colunas), 2))
+        return valores
+
+    def texto_motivos(eventos_outros: list[dict]) -> str | None:
+        # "Quebra de uniforme" ou, se houver mais de um, "Quebra de uniforme (R$ 15,00); Crachá (R$ 10,00)"
+        if not eventos_outros:
+            return None
+        if len(eventos_outros) == 1:
+            return eventos_outros[0]["motivo"]
+        def moeda(v: float) -> str:
+            return f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        return "; ".join(f"{e['motivo']} ({moeda(e['valor'])})" for e in eventos_outros)
 
     competencias = sorted({c for c, _ in linhas_resumo}, key=chave_competencia)
-    total_geral = {t["chave"]: 0.0 for t in tipos_colunas}
+    total_geral = {t["chave"]: 0.0 for t in TIPOS_DESCONTO}
     linha = linha_cab + 1
     for comp in competencias:
         do_mes = sorted(
             (v for (c, _), v in linhas_resumo.items() if c == comp),
             key=lambda v: v["grupo"]["colaborador_nome"],
         )
-        subtotal = {t["chave"]: 0.0 for t in tipos_colunas}
+        subtotal = {t["chave"]: 0.0 for t in TIPOS_DESCONTO}
         for v in do_mes:
             g = v["grupo"]
-            valores_tipo = [round(v["por_tipo"][t["chave"]], 2) or None for t in tipos_colunas]
-            total_linha = round(sum(v["por_tipo"][t["chave"]] for t in tipos_colunas), 2)
-            escrever_linha(
-                ws, linha,
-                [comp, g["registro"], g["colaborador_nome"], cpf_formatado(g["cpf"]), g["empresa_nome"], g["cliente_nome"]]
-                + valores_tipo + [total_linha],
-                colunas_moeda,
-            )
+            por_tipo = {k: round(x, 2) for k, x in v["por_tipo"].items()}
+            valores = valores_da_linha([comp, g["registro"], g["colaborador_nome"], g["empresa_nome"]], por_tipo, texto_motivos(v["motivos_outros"]))
+            # celulas de valor zeradas ficam em branco, para a linha ficar legivel
+            valores = [None if (i in colunas_moeda and i != len(cab) and not x) else x for i, x in enumerate(valores, start=1)]
+            escrever_linha(ws, linha, valores, colunas_moeda)
             ws.cell(row=linha, column=len(cab)).font = fonte_negrito
-            for t in tipos_colunas:
-                subtotal[t["chave"]] += v["por_tipo"][t["chave"]]
+            if coluna_motivo:
+                ws.cell(row=linha, column=coluna_motivo).alignment = Alignment(wrap_text=True, vertical="top")
+            for k in subtotal:
+                subtotal[k] += v["por_tipo"].get(k, 0.0)
             linha += 1
         if len(competencias) > 1:
             escrever_linha(
                 ws, linha,
-                [f"Subtotal {comp}", None, f"{len(do_mes)} colaborador(es)", None, None, None]
-                + [round(subtotal[t["chave"]], 2) for t in tipos_colunas] + [round(sum(subtotal.values()), 2)],
+                valores_da_linha([f"Subtotal {comp}", None, f"{len(do_mes)} colaborador(es)", None], subtotal, None),
                 colunas_moeda, fundo=fundo_subtotal, negrito=True,
             )
             linha += 1
-        for t in tipos_colunas:
-            total_geral[t["chave"]] += subtotal[t["chave"]]
+        for k in total_geral:
+            total_geral[k] += subtotal[k]
 
     escrever_linha(
-        ws, linha,
-        ["TOTAL GERAL", None, None, None, None, None]
-        + [round(total_geral[t["chave"]], 2) for t in tipos_colunas] + [round(sum(total_geral.values()), 2)],
+        ws, linha, valores_da_linha(["TOTAL GERAL", None, None, None], total_geral, None),
         colunas_moeda, fundo=fundo_total, negrito=True,
     )
     if not linhas_resumo:
@@ -5488,8 +5508,9 @@ def exportar_descontos_excel(
 
     # ---- Aba 2: Detalhamento (cada desconto; Metlife aberto por pessoa) ----
     ws = wb.create_sheet("Detalhamento")
-    cab = ["Competência", "Data", "Registro", "Colaborador", "CPF", "Empresa", "Tipo de desconto", "Descrição", "Valor", "Registrado por"]
-    larguras = [12, 12, 10, 38, 16, 12, 22, 48, 14, 28]
+    cab = ["Competência", "Data", "Registro", "Colaborador", "Empresa", "Tipo de desconto", "Descrição / motivo", "Valor", "Registrado por"]
+    larguras = [12, 12, 10, 38, 12, 22, 48, 14, 28]
+    coluna_valor = 8
     linha_cab = escrever_titulo(ws, "Detalhamento dos descontos", len(cab))
     escrever_cabecalho(ws, linha_cab, cab, larguras)
     linha = linha_cab + 1
@@ -5503,22 +5524,22 @@ def exportar_descontos_excel(
     for g, e in detalhes:
         comp = competencia_de(e)
         base = [comp, None if e["competencia"] else date.fromisoformat(e["data"]), g["registro"], g["colaborador_nome"],
-                cpf_formatado(g["cpf"]), g["empresa_nome"], e["categoria_label"]]
+                g["empresa_nome"], e["categoria_label"]]
         if e["pessoas"]:
             for pessoa in e["pessoas"]:
                 descricao = "Titular" if pessoa["titular"] else f"Dependente: {pessoa['nome']}"
-                escrever_linha(ws, linha, base + [descricao, pessoa["valor"], e["registrado_por"]], {9})
+                escrever_linha(ws, linha, base + [descricao, pessoa["valor"], e["registrado_por"]], {coluna_valor})
                 linha += 1
         else:
             descricao = e["motivo"] if e["motivo"] != "—" else e["categoria_label"]
-            escrever_linha(ws, linha, base + [descricao, e["valor"], e["registrado_por"]], {9})
+            escrever_linha(ws, linha, base + [descricao, e["valor"], e["registrado_por"]], {coluna_valor})
             linha += 1
         if base[1] is not None:
             ws.cell(row=linha - 1, column=2).number_format = "dd/mm/yyyy"
 
     escrever_linha(
-        ws, linha, ["TOTAL GERAL", None, None, None, None, None, None, None, dados["total_valor"], None],
-        {9}, fundo=fundo_total, negrito=True,
+        ws, linha, ["TOTAL GERAL", None, None, None, None, None, None, dados["total_valor"], None],
+        {coluna_valor}, fundo=fundo_total, negrito=True,
     )
     if detalhes:
         ws.auto_filter.ref = f"A{linha_cab}:{get_column_letter(len(cab))}{linha - 1}"
