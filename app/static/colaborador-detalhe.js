@@ -802,6 +802,7 @@ async function abrirModalRegistro() {
   document.getElementById('registro-modal-enviar').textContent = 'Salvar registro';
   document.getElementById('campo-registro-arquivo').hidden = false;
   document.getElementById('registro-form').reset();
+  document.querySelector('label[for="registro-arquivo"]').textContent = 'Anexar documento (JPEG, PNG ou PDF)';
   document.getElementById('registro-modal-erro').classList.remove('visible');
 
   const selectTipo = document.getElementById('registro-tipo');
@@ -825,8 +826,11 @@ async function abrirModalEditarEvento(evento) {
   eventoIdEmEdicao = evento.id;
   document.getElementById('registro-modal-titulo').textContent = 'Editar registro';
   document.getElementById('registro-modal-enviar').textContent = 'Salvar alterações';
-  document.getElementById('campo-registro-arquivo').hidden = true;
+  document.getElementById('campo-registro-arquivo').hidden = false;
   document.getElementById('registro-form').reset();
+  document.querySelector('label[for="registro-arquivo"]').textContent = evento.tem_arquivo
+    ? 'Substituir documento anexado (JPEG, PNG ou PDF) - deixe vazio para manter o atual'
+    : 'Anexar documento (JPEG, PNG ou PDF)';
   document.getElementById('registro-modal-erro').classList.remove('visible');
 
   const selectTipo = document.getElementById('registro-tipo');
@@ -889,6 +893,12 @@ async function enviarRegistro(evento) {
         horas: horas ? Number(horas) : null,
       };
       await Shell.chamarApi(`/colaboradores-dados/eventos/${eventoIdEmEdicao}`, { method: 'PATCH', body: corpo });
+      const arquivoEdicao = document.getElementById('registro-arquivo');
+      if (arquivoEdicao.files.length > 0) {
+        const formArquivo = new FormData();
+        formArquivo.append('arquivo', arquivoEdicao.files[0]);
+        await enviarFormData(`/colaboradores-dados/eventos/${eventoIdEmEdicao}/arquivo`, formArquivo);
+      }
     } else {
       const formData = new FormData();
       formData.append('tipo', document.getElementById('registro-tipo').value);
