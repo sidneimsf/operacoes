@@ -412,18 +412,24 @@ TIPOS_DESCONTO = [
     {"chave": "adiantamento_salarial", "label": "Adiantamento salarial"},
     {"chave": "segunda_via_va", "label": "Segunda via VA"},
     {"chave": "segunda_via_vt", "label": "Segunda via VT"},
-    {"chave": "metlife", "label": "Metlife"},
+    {"chave": "metlife", "label": "Metlife", "manual": False},  # gerado todo mes a partir do cadastro METLIFE
     {"chave": "multa_transito", "label": "Multa de trânsito"},
     {"chave": "outros", "label": "Outros"},
 ]
 CHAVES_TIPO_DESCONTO_VALIDAS = {t["chave"] for t in TIPOS_DESCONTO}
 LABELS_TIPO_DESCONTO = {t["chave"]: t["label"] for t in TIPOS_DESCONTO}
+CHAVES_DESCONTO_AUTOMATICO = {t["chave"] for t in TIPOS_DESCONTO if t.get("manual") is False}
 
 
 def _validar_desconto(categoria: str | None, valor: float | None, descricao: str | None) -> tuple[str, float]:
     """Desconto: categoria valida, valor maior que zero e, em "outros", o motivo."""
     if categoria not in CHAVES_TIPO_DESCONTO_VALIDAS:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Selecione o tipo de desconto")
+    if categoria in CHAVES_DESCONTO_AUTOMATICO:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="O Metlife é descontado automaticamente todo mês pelo cadastro METLIFE do colaborador - não precisa lançar aqui",
+        )
     if valor is None or valor <= 0:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Informe o valor do desconto")
     if categoria == "outros" and not (descricao or "").strip():
@@ -4466,6 +4472,18 @@ def listar_metlife_colaborador(
     return [serializar_metlife(m) for m in lancamentos]
 
 
+@app.get("/colaboradores-dados/{colaborador_id}/metlife-resumo")
+def resumo_metlife(
+    colaborador_id: int,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(usuario_atual),
+):
+    """Dependentes e total descontado por mes no METLIFE (mes atual)."""
+    _colaborador_da_carteira_ou_404(db, usuario, colaborador_id)
+    lancamentos = db.query(MetlifeLancamento).filter_by(colaborador_id=colaborador_id).all()
+    return resumo_metlife_colaborador(lancamentos, hoje_brasilia())
+
+
 @app.post("/colaboradores-dados/{colaborador_id}/metlife", status_code=status.HTTP_201_CREATED)
 def criar_metlife(
     colaborador_id: int,
@@ -5076,6 +5094,98 @@ def exportar_horas_extras_excel(
     )
 
 
+def _meses_do_periodo(inicio: date, fim: date) -> list[tuple[date, date]]:
+    """(primeiro dia, ultimo dia) de cada mes que encosta no periodo."""
+    meses = []
+    atual = date(inicio.year, inicio.month, 1)
+    while atual <= fim:
+        proximo = date(atual.year + (atual.month == 12), atual.month % 12 + 1, 1)
+        meses.append((atual, proximo - timedelta(days=1)))
+        atual = proximo
+    return meses
+
+
+def _metlife_vigente_no_mes(m: MetlifeLancamento, mes_inicio: date, mes_fim: date) -> bool:
+    """Linha do METLIFE que desconta em folha e esta vigente em algum dia do mes."""
+    if not m.desconta or not m.valor or m.valor <= 0:
+        return False
+    if m.data_inclusao and m.data_inclusao > mes_fim:
+        return False
+    if m.data_exclusao and m.data_exclusao < mes_inicio:
+        return False
+    return True
+
+
+def _colaborador_no_quadro_no_mes(c: Colaborador, mes_inicio: date) -> bool:
+    """Desligado so conta ate o mes do desligamento (sem data = nao conta)."""
+    if c.status != "desligado":
+        return True
+    return c.data_desligamento is not None and c.data_desligamento >= mes_inicio
+
+
+def resumo_metlife_colaborador(lancamentos: list[MetlifeLancamento], referencia: date) -> dict:
+    """Situacao do METLIFE no mes de referencia: titular, dependentes e total descontado."""
+    mes_inicio, mes_fim = _meses_do_periodo(referencia, referencia)[0]
+    vigentes = [m for m in lancamentos if _metlife_vigente_no_mes(m, mes_inicio, mes_fim)]
+    return {
+        "titular": any(m.nome_dependente is None for m in vigentes),
+        "dependentes": sum(1 for m in vigentes if m.nome_dependente is not None),
+        "total_mensal": round(sum(m.valor for m in vigentes), 2),
+    }
+
+
+def _descontos_metlife_mensais(
+    db: Session,
+    inicio: date,
+    fim: date,
+    colaborador_id: int | None,
+    cliente_id: int | None,
+    empresa_id: int | None,
+) -> list[dict]:
+    """Uma linha de desconto Metlife por colaborador por mes do periodo."""
+    query = (
+        db.query(MetlifeLancamento)
+        .join(Colaborador, Colaborador.id == MetlifeLancamento.colaborador_id)
+        .filter(MetlifeLancamento.desconta.is_(True))
+    )
+    if colaborador_id is not None:
+        query = query.filter(MetlifeLancamento.colaborador_id == colaborador_id)
+    if cliente_id is not None:
+        query = query.filter(Colaborador.cliente_id == cliente_id)
+    if empresa_id is not None:
+        query = query.filter(Colaborador.empresa_id == empresa_id)
+
+    por_colaborador: dict[int, list[MetlifeLancamento]] = {}
+    for m in query.all():
+        por_colaborador.setdefault(m.colaborador_id, []).append(m)
+
+    linhas = []
+    for lancamentos in por_colaborador.values():
+        colaborador = lancamentos[0].colaborador
+        for mes_inicio, mes_fim in _meses_do_periodo(inicio, fim):
+            if not _colaborador_no_quadro_no_mes(colaborador, mes_inicio):
+                continue
+            vigentes = [m for m in lancamentos if _metlife_vigente_no_mes(m, mes_inicio, mes_fim)]
+            if not vigentes:
+                continue
+            dependentes = sum(1 for m in vigentes if m.nome_dependente is not None)
+            tem_titular = any(m.nome_dependente is None for m in vigentes)
+            partes = (["titular"] if tem_titular else []) + (
+                [f"{dependentes} dependente{'s' if dependentes != 1 else ''}"] if dependentes else []
+            )
+            linhas.append(
+                {
+                    "colaborador": colaborador,
+                    "data": mes_inicio,
+                    "competencia": mes_inicio.strftime("%m/%Y"),
+                    "dependentes": dependentes,
+                    "valor": round(sum(m.valor for m in vigentes), 2),
+                    "motivo": f"Mensal ({mes_inicio.strftime('%m/%Y')}): " + " + ".join(partes),
+                }
+            )
+    return linhas
+
+
 def _consultar_descontos(
     db: Session,
     data_inicio: str | None,
@@ -5111,14 +5221,38 @@ def _consultar_descontos(
     if categoria:
         query = query.filter(ColaboradorEvento.categoria_desconto == categoria)
 
-    eventos = query.order_by(data_referencia.asc()).all()
+    itens = [
+        {
+            "colaborador": e.colaborador,
+            "data": e.data_inicio if e.data_inicio else e.criado_em.date(),
+            "categoria": e.categoria_desconto,
+            "valor": e.valor or 0,
+            "motivo": e.descricao or "—",
+            "registrado_por": e.registrado_por.nome,
+            "competencia": None,
+            "dependentes": None,
+            "automatico": False,
+        }
+        for e in query.all()
+    ]
+    if not categoria or categoria == "metlife":
+        for linha in _descontos_metlife_mensais(db, inicio, fim, colaborador_id, cliente_id, empresa_id):
+            itens.append(
+                {
+                    **linha,
+                    "categoria": "metlife",
+                    "registrado_por": "Automático (cadastro METLIFE)",
+                    "automatico": True,
+                }
+            )
+    itens.sort(key=lambda i: (i["data"], i["colaborador"].nome))
 
     por_colaborador: dict[int, dict] = {}
     por_categoria: dict[str, dict] = {
         t["chave"]: {"chave": t["chave"], "label": t["label"], "quantidade": 0, "total_valor": 0.0} for t in TIPOS_DESCONTO
     }
-    for e in eventos:
-        c = e.colaborador
+    for item in itens:
+        c = item["colaborador"]
         if c.id not in por_colaborador:
             por_colaborador[c.id] = {
                 "colaborador_id": c.id,
@@ -5130,19 +5264,21 @@ def _consultar_descontos(
                 "eventos": [],
             }
         grupo = por_colaborador[c.id]
-        grupo["total_valor"] += e.valor or 0
-        if e.categoria_desconto in por_categoria:
-            por_categoria[e.categoria_desconto]["quantidade"] += 1
-            por_categoria[e.categoria_desconto]["total_valor"] += e.valor or 0
-        data_evento = e.data_inicio if e.data_inicio else e.criado_em.date()
+        grupo["total_valor"] += item["valor"]
+        if item["categoria"] in por_categoria:
+            por_categoria[item["categoria"]]["quantidade"] += 1
+            por_categoria[item["categoria"]]["total_valor"] += item["valor"]
         grupo["eventos"].append(
             {
-                "data": data_evento.isoformat(),
-                "categoria": e.categoria_desconto,
-                "categoria_label": LABELS_TIPO_DESCONTO.get(e.categoria_desconto, "—"),
-                "valor": e.valor or 0,
-                "motivo": e.descricao or "—",
-                "registrado_por": e.registrado_por.nome,
+                "data": item["data"].isoformat(),
+                "competencia": item["competencia"],
+                "categoria": item["categoria"],
+                "categoria_label": LABELS_TIPO_DESCONTO.get(item["categoria"], "—"),
+                "valor": item["valor"],
+                "dependentes": item["dependentes"],
+                "motivo": item["motivo"],
+                "registrado_por": item["registrado_por"],
+                "automatico": item["automatico"],
             }
         )
 
@@ -5156,7 +5292,7 @@ def _consultar_descontos(
     return {
         "periodo": {"inicio": inicio.isoformat(), "fim": fim.isoformat()},
         "total_valor": round(sum(g["total_valor"] for g in lista), 2),
-        "total_lancamentos": len(eventos),
+        "total_lancamentos": len(itens),
         "colaboradores_com_desconto": len(lista),
         "por_categoria": categorias,
         "por_colaborador": lista,
@@ -5228,21 +5364,22 @@ def exportar_descontos_excel(
 
     # Aba 2: cada desconto
     ws_det = wb.create_sheet("Descontos")
-    cab_det = ["Data", "Colaborador", "Empresa", "Cliente", "Tipo de desconto", "Valor", "Motivo", "Registrado por"]
-    montar_cabecalho(ws_det, cab_det, [12, 40, 14, 34, 24, 14, 45, 24])
+    cab_det = ["Data", "Colaborador", "Empresa", "Cliente", "Tipo de desconto", "Dependentes", "Valor", "Motivo", "Registrado por"]
+    montar_cabecalho(ws_det, cab_det, [12, 40, 14, 34, 24, 13, 14, 45, 30])
     linha = 2
     for g in dados["por_colaborador"]:
         for e in g["eventos"]:
             valores = [
                 date.fromisoformat(e["data"]), g["colaborador_nome"], g["empresa_nome"], g["cliente_nome"],
-                e["categoria_label"], e["valor"], e["motivo"], e["registrado_por"],
+                e["categoria_label"], e["dependentes"], e["valor"], e["motivo"], e["registrado_por"],
             ]
             for col_idx, valor in enumerate(valores, start=1):
                 celula = ws_det.cell(row=linha, column=col_idx, value=valor)
                 if col_idx == 1:
-                    celula.number_format = "dd/mm/yyyy"
+                    # Metlife e por competencia (mes), o resto pela data do lancamento
+                    celula.number_format = "mm/yyyy" if e["competencia"] else "dd/mm/yyyy"
                     celula.alignment = Alignment(horizontal="center")
-                elif col_idx == 6:
+                elif col_idx == 7:
                     celula.number_format = formato_moeda
             linha += 1
     if linha > 2:

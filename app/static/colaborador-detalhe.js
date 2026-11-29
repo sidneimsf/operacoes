@@ -783,6 +783,13 @@ function montarModalRegistro() {
   document.getElementById('registro-form').addEventListener('submit', enviarRegistro);
 }
 
+// Metlife nao e lancado a mao: sai todo mes do cadastro METLIFE do colaborador.
+function preencherCategoriasDesconto(categoriaAtual) {
+  const opcoes = TIPOS_DESCONTO.filter((t) => t.manual !== false || t.chave === categoriaAtual);
+  document.getElementById('registro-categoria-desconto').innerHTML =
+    '<option value="">Selecione...</option>' + opcoes.map((t) => `<option value="${t.chave}">${t.label}</option>`).join('');
+}
+
 function atualizarCamposConformeTipo() {
   const tipo = document.getElementById('registro-tipo').value;
   const ehDesconto = tipo === 'desconto';
@@ -844,8 +851,7 @@ async function abrirModalRegistro() {
   const selectTipo = document.getElementById('registro-tipo');
   selectTipo.disabled = false;
   selectTipo.innerHTML = TIPOS_EVENTO.map((t) => `<option value="${t.chave}">${t.label}</option>`).join('');
-  document.getElementById('registro-categoria-desconto').innerHTML =
-    '<option value="">Selecione...</option>' + TIPOS_DESCONTO.map((t) => `<option value="${t.chave}">${t.label}</option>`).join('');
+  preencherCategoriasDesconto(null);
 
   const colegas = await Shell.chamarApi(`/colaboradores-dados?empresa_id=${colaboradorAtual.empresa_id}&status_filtro=ativo`);
   const selectSubstituto = document.getElementById('registro-substituto');
@@ -875,8 +881,7 @@ async function abrirModalEditarEvento(evento) {
   selectTipo.disabled = false;
   selectTipo.innerHTML = TIPOS_EVENTO.map((t) => `<option value="${t.chave}">${t.label}</option>`).join('');
   selectTipo.value = evento.tipo;
-  document.getElementById('registro-categoria-desconto').innerHTML =
-    '<option value="">Selecione...</option>' + TIPOS_DESCONTO.map((t) => `<option value="${t.chave}">${t.label}</option>`).join('');
+  preencherCategoriasDesconto(evento.categoria_desconto);
   document.getElementById('registro-categoria-desconto').value = evento.categoria_desconto || '';
 
   const colegas = await Shell.chamarApi(`/colaboradores-dados?empresa_id=${colaboradorAtual.empresa_id}&status_filtro=ativo`);
@@ -1126,8 +1131,28 @@ async function carregarMetlife() {
     if (lancamentos === null) return;
     metlifeCacheAtual = lancamentos;
     renderizarListaMetlife(lancamentos);
+    carregarResumoMetlife();
   } catch (erro) {
     container.innerHTML = '<div class="empty-state">Não foi possível carregar agora.</div>';
+  }
+}
+
+async function carregarResumoMetlife() {
+  const container = document.getElementById('resumo-metlife');
+  try {
+    const r = await Shell.chamarApi(`/colaboradores-dados/${colaboradorId}/metlife-resumo`);
+    if (r === null) return;
+    if (!r.titular && r.dependentes === 0 && !r.total_mensal) {
+      container.innerHTML = '';
+      return;
+    }
+    container.innerHTML = `
+      <div class="kpi-card"><div class="label">titular</div><div class="value">${r.titular ? 'Sim' : 'Não'}</div></div>
+      <div class="kpi-card"><div class="label">dependentes</div><div class="value">${r.dependentes}</div></div>
+      <div class="kpi-card"><div class="label">desconto mensal (este mês)</div><div class="value">${r.total_mensal.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</div></div>
+    `;
+  } catch (erro) {
+    container.innerHTML = '';
   }
 }
 

@@ -291,8 +291,9 @@ function renderizarDescontos(dados) {
         .map(
           (e) => `
           <tr>
-            <td>${formatarDataBR(e.data)}</td>
+            <td>${e.competencia ? `Mês ${e.competencia}` : formatarDataBR(e.data)}</td>
             <td>${escaparHtml(e.categoria_label)}</td>
+            <td>${e.dependentes ?? '—'}</td>
             <td><strong>${formatarMoeda(e.valor)}</strong></td>
             <td>${escaparHtml(e.motivo)}</td>
             <td>${escaparHtml(e.registrado_por)}</td>
@@ -309,7 +310,7 @@ function renderizarDescontos(dados) {
             <span class="meta" style="margin-left: auto;">Total: <strong>${formatarMoeda(g.total_valor)}</strong> em ${g.eventos.length} lançamento(s)</span>
           </div>
           <div class="table-scroll-wrapper"><table class="table-list">
-            <thead><tr><th>Data</th><th>Tipo de desconto</th><th>Valor</th><th>Motivo / observação</th><th>Registrado por</th></tr></thead>
+            <thead><tr><th>Data</th><th>Tipo de desconto</th><th>Dependentes</th><th>Valor</th><th>Motivo / observação</th><th>Registrado por</th></tr></thead>
             <tbody>${linhasEventos}</tbody>
           </table></div>
         </div>
