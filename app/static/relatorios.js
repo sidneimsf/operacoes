@@ -85,8 +85,9 @@ function trocarAba(aba) {
   document.querySelectorAll('.tab-relatorio').forEach((botao) => {
     botao.classList.toggle('ativa', botao.dataset.aba === aba);
   });
-  document.getElementById('campo-select-cliente').hidden = aba !== 'cliente' && aba !== 'horas';
-  document.getElementById('campo-select-colaborador').hidden = aba !== 'colaborador' && aba !== 'faltas' && aba !== 'horas' && aba !== 'estoque';
+  document.getElementById('campo-select-cliente').hidden = aba !== 'cliente' && aba !== 'horas-extras';
+  document.getElementById('campo-select-colaborador').hidden = aba !== 'colaborador' && aba !== 'faltas' && aba !== 'horas-extras' && aba !== 'estoque';
+  document.getElementById('campo-select-empresa').hidden = aba !== 'horas-extras';
   document.getElementById('campo-select-tipo-custo').hidden = aba !== 'custos';
   document.getElementById('filtros-geral').hidden = aba === 'postos-vagos';
   atualizarModoListaColaboradores();
@@ -231,6 +232,33 @@ async function baixarArquivoAutenticado(caminho, nomeArquivo) {
   } catch (erro) {
     alert('Não foi possível gerar o Excel agora.');
   }
+}
+
+let empresasFiltroPopuladas = false;
+
+async function popularFiltroEmpresa() {
+  if (empresasFiltroPopuladas) return;
+  const empresas = await Shell.chamarApi('/empresas');
+  document.getElementById('filtro-empresa').innerHTML =
+    '<option value="">Todas</option>' + (empresas || []).map((e) => `<option value="${e.id}">${escaparHtml(e.nome)}</option>`).join('');
+  empresasFiltroPopuladas = true;
+}
+
+// Mesmos filtros para a tela e para o Excel de horas extras.
+function parametrosHorasExtras() {
+  const params = new URLSearchParams();
+  const campos = {
+    data_inicio: 'filtro-data-inicio',
+    data_fim: 'filtro-data-fim',
+    colaborador_id: 'filtro-colaborador',
+    cliente_id: 'filtro-cliente',
+    empresa_id: 'filtro-empresa',
+  };
+  Object.entries(campos).forEach(([chave, id]) => {
+    const valor = document.getElementById(id).value;
+    if (valor) params.set(chave, valor);
+  });
+  return params;
 }
 
 async function carregarListasSelect() {
@@ -698,29 +726,36 @@ function renderizarMovimentacaoEstoque(dados) {
   `;
 }
 
-function renderizarHorasTrabalhadas(dados) {
+function renderizarHorasExtras(dados) {
   const container = document.getElementById('relatorio-conteudo');
 
-  const linhasColaborador = dados.por_colaborador
-    .map((c) => `<tr><td>${c.colaborador_nome}</td><td>${c.empresa_nome}</td><td><strong>${c.horas_totais}h</strong></td></tr>`)
-    .join('');
+  const gruposHtml = dados.por_colaborador
+    .map((g) => {
+      const linhasEventos = g.eventos
+        .map(
+          (e) => `
+          <tr>
+            <td>${formatarDataBR(e.data)}</td>
+            <td><strong>${formatarHorasFalta(e.horas)}</strong></td>
+            <td>${escaparHtml(e.motivo)}</td>
+            <td>${escaparHtml(e.registrado_por)}</td>
+          </tr>
+        `
+        )
+        .join('');
 
-  const linhasCliente = dados.por_cliente
-    .map((c) => `<tr><td>${c.cliente_nome}</td><td>${c.empresa_nome}</td><td><strong>${c.horas_totais}h</strong></td></tr>`)
-    .join('');
-
-  const linhasDetalhe = dados.por_colaborador_cliente
-    .map((p) => {
-      const subDetalhe = p.detalhes
-        .map((d) => `${d.dia_semana} ${d.hora_inicio}-${d.hora_fim} (${d.horas_no_periodo}h)`)
-        .join(' · ');
       return `
-        <tr>
-          <td>${p.colaborador_nome}</td>
-          <td>${p.cliente_nome}</td>
-          <td><strong>${p.horas_totais}h</strong></td>
-          <td class="meta" style="font-size: 12px;">${subDetalhe}</td>
-        </tr>
+        <div style="margin-bottom: 28px; break-inside: avoid;">
+          <div style="display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px;">
+            <strong style="font-size: 15px;">${escaparHtml(g.colaborador_nome)}</strong>
+            <span class="meta">${escaparHtml(g.cargo || 'Cargo não informado')} · ${escaparHtml(g.empresa_nome || '')}${g.cliente_nome ? ` · ${escaparHtml(g.cliente_nome)}` : ''}</span>
+            <span class="meta" style="margin-left: auto;">Total: <strong>${formatarHorasFalta(g.total_horas)}</strong> em ${g.eventos.length} lançamento(s)</span>
+          </div>
+          <div class="table-scroll-wrapper"><table class="table-list">
+            <thead><tr><th>Data</th><th>Horas extras</th><th>Motivo</th><th>Registrado por</th></tr></thead>
+            <tbody>${linhasEventos}</tbody>
+          </table></div>
+        </div>
       `;
     })
     .join('');
@@ -729,31 +764,13 @@ function renderizarHorasTrabalhadas(dados) {
     <div class="meta" style="margin-bottom: 20px;">Período: ${formatarDataBR(dados.periodo.inicio)} até ${formatarDataBR(dados.periodo.fim)}</div>
 
     <div class="kpi-grid">
-      <div class="kpi-card"><div class="label">total de horas no período</div><div class="value">${dados.total_horas}h</div></div>
-      <div class="kpi-card"><div class="label">colaboradores com registro</div><div class="value">${dados.por_colaborador.length}</div></div>
-      <div class="kpi-card"><div class="label">clientes atendidos</div><div class="value">${dados.por_cliente.length}</div></div>
+      <div class="kpi-card"><div class="label">total de horas extras</div><div class="value">${dados.total_horas ? formatarHorasFalta(dados.total_horas) : '0h'}</div></div>
+      <div class="kpi-card"><div class="label">lançamentos</div><div class="value">${dados.total_lancamentos}</div></div>
+      <div class="kpi-card"><div class="label">colaboradores com horas extras</div><div class="value">${dados.colaboradores_com_horas_extras}</div></div>
     </div>
 
-    <div class="section-title" style="margin-top: 30px;">Por colaborador</div>
-    ${
-      dados.por_colaborador.length > 0
-        ? `<div class="table-scroll-wrapper"><table class="table-list"><thead><tr><th>Colaborador</th><th>Empresa</th><th>Horas no período</th></tr></thead><tbody>${linhasColaborador}</tbody></table></div>`
-        : '<div class="empty-state">Sem dados no período.</div>'
-    }
-
-    <div class="section-title" style="margin-top: 30px;">Por cliente</div>
-    ${
-      dados.por_cliente.length > 0
-        ? `<div class="table-scroll-wrapper"><table class="table-list"><thead><tr><th>Cliente</th><th>Empresa</th><th>Horas no período</th></tr></thead><tbody>${linhasCliente}</tbody></table></div>`
-        : '<div class="empty-state">Sem dados no período.</div>'
-    }
-
-    <div class="section-title" style="margin-top: 30px;">Detalhamento colaborador × cliente</div>
-    ${
-      dados.por_colaborador_cliente.length > 0
-        ? `<div class="table-scroll-wrapper"><table class="table-list"><thead><tr><th>Colaborador</th><th>Cliente</th><th>Horas</th><th>Detalhe (dia/turno)</th></tr></thead><tbody>${linhasDetalhe}</tbody></table></div>`
-        : '<div class="empty-state">Sem dados no período.</div>'
-    }
+    <div class="section-title" style="margin-top: 30px;">Detalhamento por colaborador</div>
+    ${dados.por_colaborador.length > 0 ? gruposHtml : '<div class="empty-state">Nenhuma hora extra registrada nesse período.</div>'}
   `;
 }
 
@@ -862,16 +879,13 @@ async function carregarRelatorio() {
       if (dados === null) return;
       dadosAtuais = dados;
       renderizarFaltasAtestados(dados);
-    } else if (abaAtual === 'horas') {
+    } else if (abaAtual === 'horas-extras') {
       await carregarListasSelect();
-      const colaboradorId = document.getElementById('filtro-colaborador').value;
-      const clienteId = document.getElementById('filtro-cliente').value;
-      if (colaboradorId) params.set('colaborador_id', colaboradorId);
-      if (clienteId) params.set('cliente_id', clienteId);
-      const dados = await Shell.chamarApi(`/relatorios-dados/horas-trabalhadas?${params.toString()}`);
+      await popularFiltroEmpresa();
+      const dados = await Shell.chamarApi(`/relatorios-dados/horas-extras?${parametrosHorasExtras().toString()}`);
       if (dados === null) return;
       dadosAtuais = dados;
-      renderizarHorasTrabalhadas(dados);
+      renderizarHorasExtras(dados);
     } else if (abaAtual === 'estoque') {
       await carregarListasSelect();
       const colaboradorId = document.getElementById('filtro-colaborador').value;
@@ -963,6 +977,15 @@ function exportarCSV() {
     return;
   }
 
+  if (abaAtual === 'horas-extras') {
+    const params = parametrosHorasExtras();
+    baixarArquivoAutenticado(
+      `/relatorios-dados/horas-extras/exportar-excel?${params.toString()}`,
+      `horas-extras-${params.get('data_inicio') || 'inicio'}-a-${params.get('data_fim') || 'hoje'}.xlsx`
+    );
+    return;
+  }
+
   if (emModoListaColaboradores()) {
     const hoje = formatarDataISO(new Date());
     baixarArquivoAutenticado(
@@ -1012,9 +1035,6 @@ function exportarCSV() {
       ['Colaborador', 'Empresa', 'Data inicial', 'Data final', 'Dias', 'Tipo', 'Horas', 'Descrição', 'Registrado por'],
       linhas
     );
-  } else if (abaAtual === 'horas') {
-    const linhas = dadosAtuais.por_colaborador_cliente.map((p) => [p.colaborador_nome, p.cliente_nome, p.horas_totais]);
-    baixarCSV('relatorio-horas-trabalhadas.csv', ['Colaborador', 'Cliente', 'Horas no período'], linhas);
   } else if (abaAtual === 'estoque') {
     const linhas = dadosAtuais.movimentos.map((m) => [
       formatarDataBR(m.data.slice(0, 10)), m.tipo, m.item, m.empresa_nome, m.quantidade, m.colaborador_nome || '', m.motivo || '', m.registrado_por,
@@ -1073,6 +1093,7 @@ document.getElementById('lista-limpar-filtros').addEventListener('click', () => 
   carregarRelatorio();
 });
 document.getElementById('filtro-tipo-custo').addEventListener('change', carregarRelatorio);
+document.getElementById('filtro-empresa').addEventListener('change', carregarRelatorio);
 document.getElementById('btn-exportar-pdf').addEventListener('click', () => window.print());
 document.getElementById('btn-exportar-csv').addEventListener('click', exportarCSV);
 

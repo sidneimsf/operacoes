@@ -737,7 +737,7 @@ function montarModalRegistro() {
             <input type="date" id="registro-data-inicio">
           </div>
           <div class="field" id="campo-horas-falta" hidden>
-            <label for="registro-horas">Quantas horas faltou? (obrigatório)</label>
+            <label for="registro-horas" id="label-registro-horas">Quantas horas faltou? (obrigatório)</label>
             <input type="number" id="registro-horas" min="0.25" max="24" step="0.25" placeholder="Ex: 2 ou 1,5 (1h30)">
           </div>
           <div class="field" id="campo-data-fim" hidden>
@@ -775,14 +775,26 @@ function montarModalRegistro() {
 
 function atualizarCamposConformeTipo() {
   const tipo = document.getElementById('registro-tipo').value;
-  const precisaData = tipo === 'atestado' || tipo === 'falta' || tipo === 'ferias' || tipo === 'aso' || tipo === 'horas_falta';
+  const precisaData = tipo === 'atestado' || tipo === 'falta' || tipo === 'ferias' || tipo === 'aso' || tipo === 'horas_falta' || tipo === 'horas_extras';
   const mostraDataFim = tipo === 'atestado' || tipo === 'ferias' || tipo === 'aso' || tipo === 'falta';
   const mostraSubstituto = tipo === 'falta';
+  const usaHoras = tipo === 'horas_falta' || tipo === 'horas_extras';
+  const ehHorasExtras = tipo === 'horas_extras';
 
   document.getElementById('label-data-obrigatoria').textContent = precisaData ? '(obrigatória)' : '(opcional)';
   document.getElementById('campo-data-fim').hidden = !mostraDataFim;
-  document.getElementById('campo-horas-falta').hidden = tipo !== 'horas_falta';
-  document.getElementById('registro-horas').required = tipo === 'horas_falta';
+  document.getElementById('campo-horas-falta').hidden = !usaHoras;
+  document.getElementById('registro-horas').required = usaHoras;
+  document.getElementById('label-registro-horas').textContent = ehHorasExtras
+    ? 'Quantidade de horas extras (obrigatório)'
+    : 'Quantas horas faltou? (obrigatório)';
+  document.getElementById('registro-descricao').required = ehHorasExtras;
+  document.querySelector('label[for="registro-descricao"]').textContent = ehHorasExtras
+    ? 'Motivo das horas extras (obrigatório)'
+    : 'Descrição / observação';
+  document.getElementById('registro-descricao').placeholder = ehHorasExtras
+    ? 'Ex: cobrir falta, evento no cliente, limpeza extra...'
+    : 'Detalhes...';
   document.getElementById('campo-substituto').hidden = !mostraSubstituto;
   document.getElementById('campo-substituto-manual').hidden = !mostraSubstituto;
 
@@ -876,7 +888,9 @@ async function enviarRegistro(evento) {
   const dataInicio = document.getElementById('registro-data-inicio').value;
   const dataFim = document.getElementById('registro-data-fim').value;
   const tipoSelecionado = document.getElementById('registro-tipo').value;
-  const horas = tipoSelecionado === 'horas_falta' ? document.getElementById('registro-horas').value : '';
+  const horas = tipoSelecionado === 'horas_falta' || tipoSelecionado === 'horas_extras'
+    ? document.getElementById('registro-horas').value
+    : '';
 
   botao.disabled = true;
   botao.textContent = 'Salvando...';
@@ -972,6 +986,7 @@ function renderizarTimeline(eventos) {
               <span class="evento-tipo-badge ${e.tipo}">${labelTipoEvento(e.tipo)}</span>
               ${e.data_inicio ? `<span class="meta">${periodo}</span>` : ''}
               ${e.tipo === 'horas_falta' && e.horas ? `<span class="meta"><strong>${formatarHorasFalta(e.horas)}</strong> de falta</span>` : ''}
+              ${e.tipo === 'horas_extras' && e.horas ? `<span class="meta"><strong>${formatarHorasFalta(e.horas)}</strong> extras</span>` : ''}
             </div>
             ${e.descricao ? `<div class="descricao">${e.descricao}</div>` : ''}
             ${linhaRelacionado}
