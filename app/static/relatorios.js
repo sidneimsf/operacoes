@@ -773,7 +773,9 @@ function renderizarFaltasAtestados(dados) {
         .map(
           (e) => `
           <tr>
-            <td>${formatarDataBR(e.data)}</td>
+            <td>${formatarDataBR(e.data_inicio)}</td>
+            <td>${formatarDataBR(e.data_fim)}</td>
+            <td>${e.dias ?? '—'}</td>
             <td>${e.tipo}</td>
             <td>${e.horas ? formatarHorasFalta(e.horas) : '—'}</td>
             <td>${e.descricao}</td>
@@ -791,7 +793,7 @@ function renderizarFaltasAtestados(dados) {
             <span class="meta" style="margin-left: auto;">Faltas: <strong>${g.total_faltas}</strong> · Horas falta: <strong>${g.total_horas_falta ? formatarHorasFalta(g.total_horas_falta) : '0h'}</strong> · Atestados: <strong>${g.total_atestados}</strong></span>
           </div>
           <div class="table-scroll-wrapper"><table class="table-list">
-            <thead><tr><th>Data</th><th>Tipo</th><th>Horas</th><th>Descrição</th><th>Registrado por</th></tr></thead>
+            <thead><tr><th>Data inicial</th><th>Data final</th><th>Dias</th><th>Tipo</th><th>Horas</th><th>Descrição</th><th>Registrado por</th></tr></thead>
             <tbody>${linhasEventos}</tbody>
           </table></div>
         </div>
@@ -999,12 +1001,15 @@ function exportarCSV() {
     const linhas = [];
     dadosAtuais.por_colaborador.forEach((g) => {
       g.eventos.forEach((e) => {
-        linhas.push([g.colaborador_nome, g.empresa_nome, e.data, e.tipo, e.horas ? String(e.horas).replace('.', ',') : '', e.descricao, e.registrado_por]);
+        linhas.push([
+          g.colaborador_nome, g.empresa_nome, formatarDataBR(e.data_inicio), formatarDataBR(e.data_fim), e.dias ?? '',
+          e.tipo, e.horas ? String(e.horas).replace('.', ',') : '', e.descricao, e.registrado_por,
+        ]);
       });
     });
     baixarCSV(
       'relatorio-faltas-e-atestados.csv',
-      ['Colaborador', 'Empresa', 'Data', 'Tipo', 'Horas', 'Descrição', 'Registrado por'],
+      ['Colaborador', 'Empresa', 'Data inicial', 'Data final', 'Dias', 'Tipo', 'Horas', 'Descrição', 'Registrado por'],
       linhas
     );
   } else if (abaAtual === 'horas') {

@@ -4888,9 +4888,17 @@ def relatorio_faltas_atestados(
         else:
             grupo["total_atestados"] += 1
         data_evento = e.data_inicio if e.data_inicio else e.criado_em.date()
+        # falta/atestado de um dia so: data final = data inicial
+        data_final_evento = e.data_fim if e.data_fim and e.data_fim >= data_evento else data_evento
+        if e.tipo == "horas_falta":
+            data_final_evento = data_evento
+        quantidade_dias = None if e.tipo == "horas_falta" else (data_final_evento - data_evento).days + 1
         grupo["eventos"].append(
             {
                 "data": data_evento.isoformat(),
+                "data_inicio": data_evento.isoformat(),
+                "data_fim": data_final_evento.isoformat(),
+                "dias": quantidade_dias,
                 "tipo": {"falta": "Falta", "horas_falta": "Horas falta"}.get(e.tipo, "Atestado médico"),
                 "horas": e.horas if e.tipo == "horas_falta" else None,
                 "descricao": e.descricao or "—",
