@@ -7,7 +7,7 @@ from io import BytesIO
 from pathlib import Path
 
 from openpyxl import Workbook
-from openpyxl.styles import Alignment, Font
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, UploadFile, status
@@ -5181,6 +5181,11 @@ def _descontos_metlife_mensais(
                     "dependentes": dependentes,
                     "valor": round(sum(m.valor for m in vigentes), 2),
                     "motivo": f"Mensal ({mes_inicio.strftime('%m/%Y')}): " + " + ".join(partes),
+                    # titular primeiro, depois dependentes em ordem alfabetica
+                    "pessoas": [
+                        {"nome": m.nome_dependente or "Titular", "titular": m.nome_dependente is None, "valor": round(m.valor, 2)}
+                        for m in sorted(vigentes, key=lambda m: (m.nome_dependente is not None, m.nome_dependente or ""))
+                    ],
                 }
             )
     return linhas
@@ -5231,6 +5236,7 @@ def _consultar_descontos(
             "registrado_por": e.registrado_por.nome,
             "competencia": None,
             "dependentes": None,
+            "pessoas": None,
             "automatico": False,
         }
         for e in query.all()
@@ -5260,6 +5266,8 @@ def _consultar_descontos(
                 "empresa_nome": c.empresa.nome if c.empresa else None,
                 "cliente_nome": c.cliente.nome if c.cliente else None,
                 "cargo": c.cargo,
+                "registro": c.registro,
+                "cpf": c.cpf,
                 "total_valor": 0.0,
                 "eventos": [],
             }
@@ -5276,6 +5284,7 @@ def _consultar_descontos(
                 "categoria_label": LABELS_TIPO_DESCONTO.get(item["categoria"], "—"),
                 "valor": item["valor"],
                 "dependentes": item["dependentes"],
+                "pessoas": item["pessoas"],
                 "motivo": item["motivo"],
                 "registrado_por": item["registrado_por"],
                 "automatico": item["automatico"],
@@ -5326,69 +5335,211 @@ def exportar_descontos_excel(
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(exigir_modulo("relatorios")),
 ):
-    """Mesmo relatorio da tela (mesmos filtros) em .xlsx: uma aba com o
-    resumo por colaborador e outra com cada desconto."""
+    """Relatorio de descontos para a contabilidade (mesmos filtros da tela), em .xlsx:
+    - "Resumo": uma linha por colaborador e competencia (mes), com uma coluna de
+      valor para cada tipo de desconto e o total, mais subtotal por competencia;
+    - "Detalhamento": cada desconto numa linha, com o Metlife aberto por pessoa
+      (titular e cada dependente), para conferir de onde vem cada valor - sem
+      linhas de subtotal, para a coluna Valor poder ser somada/filtrada direto;
+    - "Totais por tipo": quanto foi descontado em cada tipo no periodo."""
     dados = _consultar_descontos(db, data_inicio, data_fim, colaborador_id, cliente_id, empresa_id, categoria)
-    fonte_cabecalho = Font(name="Calibri", size=11, bold=True)
-    formato_moeda = '"R$" #,##0.00'
+    periodo = dados["periodo"]
+    inicio = date.fromisoformat(periodo["inicio"])
+    fim = date.fromisoformat(periodo["fim"])
 
-    def montar_cabecalho(ws, cabecalhos, larguras):
+    formato_moeda = '"R$" #,##0.00'
+    fonte_titulo = Font(name="Calibri", size=14, bold=True)
+    fonte_negrito = Font(name="Calibri", size=11, bold=True)
+    fonte_info = Font(name="Calibri", size=10, italic=True, color="555555")
+    fundo_cabecalho = PatternFill("solid", fgColor="D9E1F2")
+    fundo_subtotal = PatternFill("solid", fgColor="F2F2F2")
+    fundo_total = PatternFill("solid", fgColor="FFE699")
+    borda_fina = Side(style="thin", color="BFBFBF")
+    borda = Border(left=borda_fina, right=borda_fina, top=borda_fina, bottom=borda_fina)
+
+    def cpf_formatado(cpf: str | None) -> str | None:
+        if cpf and len(cpf) == 11 and cpf.isdigit():
+            return f"{cpf[:3]}.{cpf[3:6]}.{cpf[6:9]}-{cpf[9:]}"
+        return cpf
+
+    def competencia_de(e: dict) -> str:
+        return e["competencia"] or date.fromisoformat(e["data"]).strftime("%m/%Y")
+
+    def chave_competencia(texto: str) -> tuple[int, int]:
+        mes, ano = texto.split("/")
+        return int(ano), int(mes)
+
+    # descricao dos filtros usados, para o cabecalho da planilha
+    filtros = []
+    if empresa_id is not None:
+        empresa = db.get(Empresa, empresa_id)
+        filtros.append(f"Empresa: {empresa.nome if empresa else empresa_id}")
+    if cliente_id is not None:
+        cliente = db.get(Cliente, cliente_id)
+        filtros.append(f"Cliente: {cliente.nome if cliente else cliente_id}")
+    if colaborador_id is not None:
+        colaborador = db.get(Colaborador, colaborador_id)
+        filtros.append(f"Colaborador: {colaborador.nome if colaborador else colaborador_id}")
+    if categoria:
+        filtros.append(f"Tipo de desconto: {LABELS_TIPO_DESCONTO.get(categoria, categoria)}")
+
+    def escrever_titulo(ws, titulo: str, total_colunas: int) -> int:
+        """Escreve titulo, periodo e filtros no topo; devolve a linha do cabecalho da tabela."""
+        ws.cell(row=1, column=1, value=titulo).font = fonte_titulo
+        ws.cell(
+            row=2, column=1,
+            value=f"Período: {inicio.strftime('%d/%m/%Y')} a {fim.strftime('%d/%m/%Y')}"
+            + (f"   ·   {'   ·   '.join(filtros)}" if filtros else ""),
+        ).font = fonte_negrito
+        ws.cell(
+            row=3, column=1,
+            value=f"Gerado em {datetime.now(timezone(timedelta(hours=-3))).strftime('%d/%m/%Y %H:%M')}. "
+            "Metlife: desconto mensal calculado pelo cadastro METLIFE do colaborador (titular + dependentes que descontam em folha).",
+        ).font = fonte_info
+        return 5
+
+    def escrever_cabecalho(ws, linha: int, cabecalhos: list[str], larguras: list[int]):
         for col_idx, titulo in enumerate(cabecalhos, start=1):
-            celula = ws.cell(row=1, column=col_idx, value=titulo)
-            celula.font = fonte_cabecalho
-            celula.alignment = Alignment(horizontal="center", vertical="center")
+            celula = ws.cell(row=linha, column=col_idx, value=titulo)
+            celula.font = fonte_negrito
+            celula.fill = fundo_cabecalho
+            celula.border = borda
+            celula.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
             ws.column_dimensions[get_column_letter(col_idx)].width = larguras[col_idx - 1]
-        ws.freeze_panes = "A2"
+        ws.row_dimensions[linha].height = 30
+        ws.freeze_panes = ws.cell(row=linha + 1, column=1)
+
+    def escrever_linha(ws, linha: int, valores: list, colunas_moeda: set[int], fundo=None, negrito=False):
+        for col_idx, valor in enumerate(valores, start=1):
+            celula = ws.cell(row=linha, column=col_idx, value=valor)
+            celula.border = borda
+            if col_idx in colunas_moeda:
+                celula.number_format = formato_moeda
+            if fundo is not None:
+                celula.fill = fundo
+            if negrito:
+                celula.font = fonte_negrito
+
+    # tipos que aparecem como coluna: todos, ou so o filtrado
+    tipos_colunas = [t for t in TIPOS_DESCONTO if not categoria or t["chave"] == categoria]
 
     wb = Workbook()
 
-    # Aba 1: somatorio por colaborador
-    ws_resumo = wb.active
-    ws_resumo.title = "Resumo"
-    cab_resumo = ["Colaborador", "Empresa", "Cliente", "Cargo", "Lançamentos", "Total descontado"]
-    montar_cabecalho(ws_resumo, cab_resumo, [40, 14, 34, 26, 13, 18])
-    linha = 2
-    for g in dados["por_colaborador"]:
-        valores = [g["colaborador_nome"], g["empresa_nome"], g["cliente_nome"], g["cargo"], len(g["eventos"]), g["total_valor"]]
-        for col_idx, valor in enumerate(valores, start=1):
-            celula = ws_resumo.cell(row=linha, column=col_idx, value=valor)
-            if col_idx == 6:
-                celula.number_format = formato_moeda
-        linha += 1
-    if dados["por_colaborador"]:
-        ws_resumo.auto_filter.ref = f"A1:{get_column_letter(len(cab_resumo))}{linha - 1}"
-    ws_resumo.cell(row=linha + 1, column=5, value="Total").font = fonte_cabecalho
-    celula_total = ws_resumo.cell(row=linha + 1, column=6, value=dados["total_valor"])
-    celula_total.font = fonte_cabecalho
-    celula_total.number_format = formato_moeda
+    # ---- Aba 1: Resumo (colaborador x competencia, uma coluna por tipo) ----
+    ws = wb.active
+    ws.title = "Resumo"
+    cab = ["Competência", "Registro", "Colaborador", "CPF", "Empresa", "Cliente"] + [t["label"] for t in tipos_colunas] + ["Total descontado"]
+    larguras = [12, 10, 38, 16, 12, 30] + [15] * len(tipos_colunas) + [17]
+    primeira_moeda = 7
+    colunas_moeda = set(range(primeira_moeda, len(cab) + 1))
+    linha_cab = escrever_titulo(ws, "Relatório de descontos dos colaboradores", len(cab))
+    escrever_cabecalho(ws, linha_cab, cab, larguras)
 
-    # Aba 2: cada desconto
-    ws_det = wb.create_sheet("Descontos")
-    cab_det = ["Data", "Colaborador", "Empresa", "Cliente", "Tipo de desconto", "Dependentes", "Valor", "Motivo", "Registrado por"]
-    montar_cabecalho(ws_det, cab_det, [12, 40, 14, 34, 24, 13, 14, 45, 30])
-    linha = 2
+    linhas_resumo: dict[tuple[str, int], dict] = {}
     for g in dados["por_colaborador"]:
         for e in g["eventos"]:
-            valores = [
-                date.fromisoformat(e["data"]), g["colaborador_nome"], g["empresa_nome"], g["cliente_nome"],
-                e["categoria_label"], e["dependentes"], e["valor"], e["motivo"], e["registrado_por"],
-            ]
-            for col_idx, valor in enumerate(valores, start=1):
-                celula = ws_det.cell(row=linha, column=col_idx, value=valor)
-                if col_idx == 1:
-                    # Metlife e por competencia (mes), o resto pela data do lancamento
-                    celula.number_format = "mm/yyyy" if e["competencia"] else "dd/mm/yyyy"
-                    celula.alignment = Alignment(horizontal="center")
-                elif col_idx == 7:
-                    celula.number_format = formato_moeda
+            chave = (competencia_de(e), g["colaborador_id"])
+            if chave not in linhas_resumo:
+                linhas_resumo[chave] = {"grupo": g, "por_tipo": {t["chave"]: 0.0 for t in TIPOS_DESCONTO}}
+            linhas_resumo[chave]["por_tipo"][e["categoria"]] = linhas_resumo[chave]["por_tipo"].get(e["categoria"], 0.0) + e["valor"]
+
+    competencias = sorted({c for c, _ in linhas_resumo}, key=chave_competencia)
+    total_geral = {t["chave"]: 0.0 for t in tipos_colunas}
+    linha = linha_cab + 1
+    for comp in competencias:
+        do_mes = sorted(
+            (v for (c, _), v in linhas_resumo.items() if c == comp),
+            key=lambda v: v["grupo"]["colaborador_nome"],
+        )
+        subtotal = {t["chave"]: 0.0 for t in tipos_colunas}
+        for v in do_mes:
+            g = v["grupo"]
+            valores_tipo = [round(v["por_tipo"][t["chave"]], 2) or None for t in tipos_colunas]
+            total_linha = round(sum(v["por_tipo"][t["chave"]] for t in tipos_colunas), 2)
+            escrever_linha(
+                ws, linha,
+                [comp, g["registro"], g["colaborador_nome"], cpf_formatado(g["cpf"]), g["empresa_nome"], g["cliente_nome"]]
+                + valores_tipo + [total_linha],
+                colunas_moeda,
+            )
+            ws.cell(row=linha, column=len(cab)).font = fonte_negrito
+            for t in tipos_colunas:
+                subtotal[t["chave"]] += v["por_tipo"][t["chave"]]
             linha += 1
-    if linha > 2:
-        ws_det.auto_filter.ref = f"A1:{get_column_letter(len(cab_det))}{linha - 1}"
+        if len(competencias) > 1:
+            escrever_linha(
+                ws, linha,
+                [f"Subtotal {comp}", None, f"{len(do_mes)} colaborador(es)", None, None, None]
+                + [round(subtotal[t["chave"]], 2) for t in tipos_colunas] + [round(sum(subtotal.values()), 2)],
+                colunas_moeda, fundo=fundo_subtotal, negrito=True,
+            )
+            linha += 1
+        for t in tipos_colunas:
+            total_geral[t["chave"]] += subtotal[t["chave"]]
+
+    escrever_linha(
+        ws, linha,
+        ["TOTAL GERAL", None, None, None, None, None]
+        + [round(total_geral[t["chave"]], 2) for t in tipos_colunas] + [round(sum(total_geral.values()), 2)],
+        colunas_moeda, fundo=fundo_total, negrito=True,
+    )
+    if not linhas_resumo:
+        ws.cell(row=linha + 2, column=1, value="Nenhum desconto no período.").font = fonte_info
+
+    # ---- Aba 2: Detalhamento (cada desconto; Metlife aberto por pessoa) ----
+    ws = wb.create_sheet("Detalhamento")
+    cab = ["Competência", "Data", "Registro", "Colaborador", "CPF", "Empresa", "Tipo de desconto", "Descrição", "Valor", "Registrado por"]
+    larguras = [12, 12, 10, 38, 16, 12, 22, 48, 14, 28]
+    linha_cab = escrever_titulo(ws, "Detalhamento dos descontos", len(cab))
+    escrever_cabecalho(ws, linha_cab, cab, larguras)
+    linha = linha_cab + 1
+
+    detalhes = []
+    for g in dados["por_colaborador"]:
+        for e in g["eventos"]:
+            detalhes.append((g, e))
+    detalhes.sort(key=lambda ge: (chave_competencia(competencia_de(ge[1])), ge[0]["colaborador_nome"], ge[1]["data"]))
+
+    for g, e in detalhes:
+        comp = competencia_de(e)
+        base = [comp, None if e["competencia"] else date.fromisoformat(e["data"]), g["registro"], g["colaborador_nome"],
+                cpf_formatado(g["cpf"]), g["empresa_nome"], e["categoria_label"]]
+        if e["pessoas"]:
+            for pessoa in e["pessoas"]:
+                descricao = "Titular" if pessoa["titular"] else f"Dependente: {pessoa['nome']}"
+                escrever_linha(ws, linha, base + [descricao, pessoa["valor"], e["registrado_por"]], {9})
+                linha += 1
+        else:
+            descricao = e["motivo"] if e["motivo"] != "—" else e["categoria_label"]
+            escrever_linha(ws, linha, base + [descricao, e["valor"], e["registrado_por"]], {9})
+            linha += 1
+        if base[1] is not None:
+            ws.cell(row=linha - 1, column=2).number_format = "dd/mm/yyyy"
+
+    escrever_linha(
+        ws, linha, ["TOTAL GERAL", None, None, None, None, None, None, None, dados["total_valor"], None],
+        {9}, fundo=fundo_total, negrito=True,
+    )
+    if detalhes:
+        ws.auto_filter.ref = f"A{linha_cab}:{get_column_letter(len(cab))}{linha - 1}"
+
+    # ---- Aba 3: Totais por tipo ----
+    ws = wb.create_sheet("Totais por tipo")
+    cab = ["Tipo de desconto", "Lançamentos", "Total descontado"]
+    linha_cab = escrever_titulo(ws, "Totais por tipo de desconto", len(cab))
+    escrever_cabecalho(ws, linha_cab, cab, [28, 14, 18])
+    linha = linha_cab + 1
+    for c in dados["por_categoria"]:
+        escrever_linha(ws, linha, [c["label"], c["quantidade"], c["total_valor"]], {3})
+        linha += 1
+    escrever_linha(
+        ws, linha, ["TOTAL GERAL", dados["total_lancamentos"], dados["total_valor"]],
+        {3}, fundo=fundo_total, negrito=True,
+    )
 
     buffer = BytesIO()
     wb.save(buffer)
     buffer.seek(0)
-    periodo = dados["periodo"]
     nome_arquivo = f"descontos-{periodo['inicio']}-a-{periodo['fim']}.xlsx"
     return StreamingResponse(
         buffer,
