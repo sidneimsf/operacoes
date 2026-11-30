@@ -3540,6 +3540,40 @@ button {
   height: 15px;
 }
 
+.nav-item.nav-subitem-recolhido {
+  display: none;
+}
+
+/* seta (>) ao lado do menu principal que tem submenu */
+.nav-toggle {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.nav-toggle:hover {
+  background: var(--surface);
+}
+
+.nav-item .nav-toggle svg {
+  width: 14px;
+  height: 14px;
+  transition: transform 0.15s ease;
+}
+
+.nav-toggle.aberto svg {
+  transform: rotate(90deg);
+}
+
 @media (max-width: 780px) {
   .nav-item.nav-subitem {
     padding: 10px 12px;

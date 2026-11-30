@@ -31,9 +31,9 @@ const Shell = (() => {
   const NAV_ITEMS = [
     { key: 'dashboard', label: 'Painel', href: '/dashboard' },
     { key: 'clientes', label: 'Clientes', href: '/clientes' },
-    { key: 'mapa-clientes', label: 'Mapa de Clientes', href: '/mapa-clientes', submenu: true },
+    { key: 'mapa-clientes', label: 'Mapa de Clientes', href: '/mapa-clientes', submenu: true, pai: 'clientes' },
     { key: 'colaboradores', label: 'Colaboradores', href: '/colaboradores' },
-    { key: 'retorno-documentos', label: 'Retorno de Documentos', href: '/retorno-documentos', submenu: true },
+    { key: 'retorno-documentos', label: 'Retorno de Documentos', href: '/retorno-documentos', submenu: true, pai: 'colaboradores' },
     { key: 'ocorrencias', label: 'Ocorrências', href: '/ocorrencias' },
     { key: 'avisos', label: 'Avisos', href: '/avisos' },
     { key: 'vagas', label: 'Vagas Abertas', href: '/vagas' },
@@ -52,10 +52,59 @@ const Shell = (() => {
     // fixo por e-mail no backend (eh_gerencia); so aparece depois que /minhas-permissoes confirma
     { key: 'gerencia', label: 'Gerência', href: '/gerencia', moduloPermissao: 'gerencia', ocultoPorPadrao: true },
     // submenu da Gerencia; modulo "propostas" - por padrao so administradores (liberavel em Permissoes)
-    { key: 'proposta-comercial', label: 'Proposta Comercial', href: '/proposta-comercial', moduloPermissao: 'propostas', ocultoPorPadrao: true, submenu: true },
+    { key: 'proposta-comercial', label: 'Proposta Comercial', href: '/proposta-comercial', moduloPermissao: 'propostas', ocultoPorPadrao: true, submenu: true, pai: 'gerencia' },
   ];
 
   let paginaAtivaMenu = null;
+  // menus principais com o submenu aberto; todos comecam recolhidos, exceto o da pagina atual
+  const submenusAbertos = new Set();
+  const ICONE_SETA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>';
+
+  // Coloca a seta (>) ao lado de cada menu principal que tem submenu e
+  // esconde os subitens recolhidos. Chamado de novo depois que o ajuste
+  // por permissoes adiciona/remove itens.
+  function aplicarSubmenus() {
+    const hrefPorChave = {};
+    NAV_ITEMS.forEach((item) => { hrefPorChave[item.key] = item.href; });
+
+    const paisComFilhos = new Set();
+    NAV_ITEMS.forEach((item) => {
+      if (!item.pai) return;
+      const linkFilho = document.querySelector(`.nav-item[href="${item.href}"]`);
+      if (!linkFilho) return;
+      const linkPai = document.querySelector(`.nav-item[href="${hrefPorChave[item.pai]}"]`);
+      if (!linkPai) {
+        // sem o menu principal (sem permissao), o subitem fica sempre visivel
+        linkFilho.classList.remove('nav-subitem-recolhido');
+        return;
+      }
+      paisComFilhos.add(item.pai);
+      linkFilho.classList.toggle('nav-subitem-recolhido', !submenusAbertos.has(item.pai));
+    });
+
+    paisComFilhos.forEach((chavePai) => {
+      const linkPai = document.querySelector(`.nav-item[href="${hrefPorChave[chavePai]}"]`);
+      let botao = linkPai.querySelector('.nav-toggle');
+      if (!botao) {
+        linkPai.insertAdjacentHTML('beforeend', `<button type="button" class="nav-toggle">${ICONE_SETA}</button>`);
+        botao = linkPai.querySelector('.nav-toggle');
+        botao.addEventListener('click', (evento) => {
+          // o botao fica dentro do link: nao deixa navegar
+          evento.preventDefault();
+          evento.stopPropagation();
+          if (submenusAbertos.has(chavePai)) submenusAbertos.delete(chavePai);
+          else submenusAbertos.add(chavePai);
+          aplicarSubmenus();
+        });
+      }
+      const aberto = submenusAbertos.has(chavePai);
+      botao.classList.toggle('aberto', aberto);
+      botao.setAttribute('aria-expanded', aberto ? 'true' : 'false');
+      const rotulo = aberto ? 'Recolher submenu' : 'Mostrar submenu';
+      botao.title = rotulo;
+      botao.setAttribute('aria-label', rotulo);
+    });
+  }
 
   function autenticacao() {
     const bruto = localStorage.getItem('operacoes_auth');
@@ -146,6 +195,17 @@ const Shell = (() => {
                 <span>${item.label}</span>
               </a>
             `;
+            if (item.pai) {
+              // subitem entra logo abaixo do menu principal (ou de outro subitem dele), se ele existir
+              const irmaos = NAV_ITEMS.filter((outro) => outro.key === item.pai || outro.pai === item.pai)
+                .map((outro) => document.querySelector(`.nav-item[href="${outro.href}"]`))
+                .filter(Boolean);
+              const ancora = irmaos[irmaos.length - 1];
+              if (ancora) {
+                ancora.insertAdjacentHTML('afterend', novoLinkHtml);
+                return;
+              }
+            }
             document.querySelector('.sidebar-nav').insertAdjacentHTML('beforeend', novoLinkHtml);
           } else if (!temAcesso && link) {
             // usuario nao tem permissao (override bloqueado) mesmo sendo do escritorio - remove
@@ -155,6 +215,7 @@ const Shell = (() => {
           // um item com problema nao pode travar o ajuste dos demais
         }
       });
+      aplicarSubmenus();
     } catch (erro) {
       // silencioso: se falhar, mantem o comportamento padrao (baseado no papel)
     }
@@ -201,6 +262,8 @@ const Shell = (() => {
     const auth = autenticacao();
     if (!auth) return null;
     paginaAtivaMenu = paginaAtiva;
+    const itemAtivo = NAV_ITEMS.find((item) => item.key === paginaAtiva);
+    if (itemAtivo && itemAtivo.pai) submenusAbertos.add(itemAtivo.pai);
 
     const itensVisiveis = NAV_ITEMS.filter((item) => {
       if (item.apenasSuperAdmin) return !!auth.super_admin;
@@ -230,6 +293,7 @@ const Shell = (() => {
 
     const appShell = document.getElementById('app-shell');
     appShell.insertAdjacentHTML('afterbegin', sidebarHtml);
+    aplicarSubmenus();
 
     const linkAtivo = document.querySelector('.nav-item.active');
     if (linkAtivo) {
