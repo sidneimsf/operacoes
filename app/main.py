@@ -1,5 +1,6 @@
 import json
 import re
+import unicodedata
 import os
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
@@ -74,6 +75,9 @@ from models import (
     MovimentacaoLinha,
     MovimentacaoMes,
     PesquisaSatisfacao,
+    PropostaComercial,
+    PropostaItem,
+    PropostaTabelaPreco,
     RetornoDocumento,
     Usuario,
     UsuarioPermissao,
@@ -84,6 +88,24 @@ from geocodificar_clientes import iniciar_em_segundo_plano as iniciar_localizaca
 from geocodificar_clientes import localizar_cliente
 from geocodificar_clientes import situacao as situacao_localizacao_clientes
 from importar_enderecos import casar_com_clientes, ler_planilha, mudancas_da_linha
+from proposta_pdf import gerar_pdf_proposta
+from propostas import (
+    CHAVES_MODO_CALCULO,
+    CHAVES_STATUS_PROPOSTA,
+    DIAS_SEMANA,
+    EMPRESA_PROPOSTA,
+    MESES,
+    MODOS_CALCULO,
+    SEMANAS_MES_PADRAO,
+    STATUS_PROPOSTA,
+    calcular_item,
+    ordenar_dias,
+    proximo_numero,
+    sugerir_preco,
+    texto_carga_horaria,
+    texto_frequencia,
+    vezes_efetivas,
+)
 from resumo_dia import hoje_brasilia, montar_resumo_dia
 from resumo_dia_pdf import gerar_resumo_dia_pdf
 import movimentacao
@@ -131,6 +153,11 @@ from schemas import (
     MovimentacaoNumerar,
     PermissaoUpdate,
     PesquisaSatisfacaoCreate,
+    PropostaCalculoEntrada,
+    PropostaEntrada,
+    PropostaItemEntrada,
+    PropostaStatusUpdate,
+    PropostaTabelaPrecoEntrada,
     RetornoDocumentoMarcar,
     RetornoDocumentoMarcarTodos,
     TokenResponse,
@@ -541,6 +568,7 @@ MODULOS_PERMISSAO = [
     {"chave": "excluir_registros", "label": "Excluir custos, chamados e lançamentos", "padrao_escritorio_apenas": True},
     {"chave": "crm", "label": "CRM (carteira, contratos e satisfação)", "padrao_escritorio_apenas": True},
     {"chave": "retorno_documentos", "label": "Retorno de documentos (marcar entregas)", "padrao_escritorio_apenas": True},
+    {"chave": "propostas", "label": "Proposta Comercial (Gerência)", "padrao_escritorio_apenas": True, "padrao_super_admin_apenas": True},
 ]
 CHAVES_MODULOS_VALIDAS = {m["chave"] for m in MODULOS_PERMISSAO}
 
@@ -561,6 +589,8 @@ def tem_permissao(db: Session, usuario: Usuario, modulo: str) -> bool:
         return override.habilitado
 
     info_modulo = next((m for m in MODULOS_PERMISSAO if m["chave"] == modulo), None)
+    if info_modulo is not None and info_modulo.get("padrao_super_admin_apenas"):
+        return bool(usuario.super_admin)
     if info_modulo is not None and info_modulo["padrao_escritorio_apenas"]:
         return usuario.papel == "escritorio"
     return True
@@ -847,6 +877,11 @@ def pagina_crm_cliente():
 @app.get("/gerencia", include_in_schema=False)
 def pagina_gerencia():
     return FileResponse("static/gerencia.html")
+
+
+@app.get("/proposta-comercial", include_in_schema=False)
+def pagina_proposta_comercial():
+    return FileResponse("static/proposta-comercial.html")
 
 
 @app.get("/retorno-documentos", include_in_schema=False)
@@ -8842,3 +8877,485 @@ def retorno_documentos_importar(
         "marcacoes_ja_existentes": ja_marcadas,
         "marcacoes_sem_colaborador": sem_vinculo,
     }
+
+
+
+# ---------------------------------------------------------------------------
+# Propostas comerciais (menu Gerencia > Proposta Comercial)
+# Preenche os dados que mudam por cliente no modelo "Proposta CORDSUL - Clean
+# Vermelha" e gera o PDF (proposta_pdf.py). Regras de calculo em propostas.py.
+# Acesso: modulo "propostas" - por padrao so super_admin.
+# ---------------------------------------------------------------------------
+
+def _montar_item_proposta(entrada: PropostaItemEntrada, ordem: int) -> dict:
+    """Valida uma linha, faz a conta e devolve os campos do PropostaItem."""
+    funcao = (entrada.funcao or "").strip()
+    if not funcao:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Informe a função da linha {ordem + 1}")
+    if entrada.modo_calculo not in CHAVES_MODO_CALCULO:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Modo de cálculo inválido na linha {ordem + 1}")
+    if entrada.quantidade is None or entrada.quantidade < 1:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"A quantidade da linha {ordem + 1} precisa ser pelo menos 1")
+
+    dias = ordenar_dias(entrada.dias_semana)
+    vezes = vezes_efetivas(dias, entrada.vezes_por_semana)
+    semanas = entrada.semanas_mes or SEMANAS_MES_PADRAO
+    modo = entrada.modo_calculo
+
+    if modo in ("posto", "visita") and not 1 <= vezes <= 7:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Na linha {ordem + 1} ({funcao}), marque os dias da semana ou informe quantas vezes por semana",
+        )
+    if modo == "posto" and not (entrada.horas_por_dia and 0 < entrada.horas_por_dia <= 24):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Na linha {ordem + 1} ({funcao}), informe as horas por dia")
+    if modo == "fixo" and not (entrada.valor_mensal and entrada.valor_mensal > 0):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Na linha {ordem + 1} ({funcao}), informe o valor mensal")
+
+    conta = calcular_item(
+        modo, entrada.quantidade, vezes, entrada.horas_por_dia, entrada.valor_hora,
+        entrada.valor_visita, semanas, entrada.valor_mensal,
+    )
+    valor_manual = modo != "fixo" and entrada.valor_manual and entrada.valor_mensal is not None
+    valor_mensal = round(entrada.valor_mensal, 2) if (valor_manual or modo == "fixo") else conta["valor"]
+
+    return {
+        "ordem": ordem,
+        "grupo": (entrada.grupo or "").strip() or "Limpeza",
+        "quantidade": entrada.quantidade,
+        "funcao": funcao,
+        "modo_calculo": modo,
+        "dias_semana": dias,
+        "vezes_por_semana": vezes or None,
+        "horas_por_dia": entrada.horas_por_dia,
+        "valor_hora": entrada.valor_hora if modo == "posto" else None,
+        "valor_visita": entrada.valor_visita if modo == "visita" else None,
+        "semanas_mes": semanas,
+        "com_produtos": entrada.com_produtos,
+        "frequencia_texto": (entrada.frequencia_texto or "").strip() or None,
+        "carga_horaria_texto": (entrada.carga_horaria_texto or "").strip() or None,
+        "valor_calculado": conta["valor"],
+        "valor_mensal": valor_mensal,
+        "valor_manual": bool(valor_manual),
+    }
+
+
+def _serializar_item_proposta(campos: dict) -> dict:
+    """Linha pronta para a tela e para o PDF (aceita PropostaItem ou o dict de _montar_item_proposta)."""
+    if not isinstance(campos, dict):
+        campos = {col: getattr(campos, col) for col in (
+            "id", "ordem", "grupo", "quantidade", "funcao", "modo_calculo", "dias_semana", "vezes_por_semana",
+            "horas_por_dia", "valor_hora", "valor_visita", "semanas_mes", "com_produtos", "frequencia_texto",
+            "carga_horaria_texto", "valor_calculado", "valor_mensal", "valor_manual",
+        )}
+    modo = campos["modo_calculo"]
+    vezes = vezes_efetivas(campos["dias_semana"], campos["vezes_por_semana"])
+    conta = calcular_item(
+        modo, campos["quantidade"], vezes, campos["horas_por_dia"], campos["valor_hora"],
+        campos["valor_visita"], campos["semanas_mes"], campos["valor_mensal"],
+    )
+    frequencia_auto = texto_frequencia(campos["dias_semana"], campos["vezes_por_semana"])
+    carga_auto = texto_carga_horaria(modo, campos["horas_por_dia"])
+    return {
+        **campos,
+        "vezes_efetivas": vezes,
+        "frequencia_automatica": frequencia_auto,
+        "carga_horaria_automatica": carga_auto,
+        "frequencia_exibida": campos["frequencia_texto"] or frequencia_auto,
+        "carga_horaria_exibida": campos["carga_horaria_texto"] or carga_auto,
+        "memoria_calculo": conta["memoria"],
+        "horas_mes": conta.get("horas_mes"),
+        "visitas_mes": conta.get("visitas_mes"),
+    }
+
+
+def serializar_proposta(p: PropostaComercial, com_itens: bool = True) -> dict:
+    itens = [_serializar_item_proposta(i) for i in p.itens]
+    dados = {
+        "id": p.id,
+        "numero": p.numero,
+        "status": p.status,
+        "cliente_id": p.cliente_id,
+        "cliente_nome": p.cliente_nome,
+        "destinatario": p.destinatario,
+        "cidade_emissao": p.cidade_emissao,
+        "data_emissao": p.data_emissao.isoformat(),
+        "servico_subtitulo": p.servico_subtitulo,
+        "validade_dias": p.validade_dias,
+        "mes_reajuste": p.mes_reajuste,
+        "aviso_previo_dias": p.aviso_previo_dias,
+        "contato_nome": p.contato_nome,
+        "observacoes_proposta": p.observacoes_proposta,
+        "anotacoes_internas": p.anotacoes_internas,
+        "valor_total": round(sum(i["valor_mensal"] for i in itens), 2),
+        "quantidade_itens": len(itens),
+        "resumo_itens": ", ".join(f"{i['quantidade']}x {i['funcao']} ({i['frequencia_exibida']})" for i in itens),
+        "criado_por": p.criado_por.nome if p.criado_por else None,
+        "criado_em": p.criado_em.isoformat() if p.criado_em else None,
+        "atualizado_em": p.atualizado_em.isoformat() if p.atualizado_em else None,
+    }
+    if com_itens:
+        dados["itens"] = itens
+    return dados
+
+
+def _aplicar_dados_proposta(db: Session, proposta: PropostaComercial, dados: PropostaEntrada) -> None:
+    cliente_nome = (dados.cliente_nome or "").strip()
+    if not cliente_nome:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Informe para quem é a proposta (cliente)")
+    if dados.status not in CHAVES_STATUS_PROPOSTA:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Situação da proposta inválida")
+    if dados.cliente_id is not None and db.get(Cliente, dados.cliente_id) is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cliente não encontrado")
+    try:
+        data_emissao = date.fromisoformat(dados.data_emissao)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Data de emissão inválida")
+    mes_reajuste = (dados.mes_reajuste or "").strip().lower()
+    if mes_reajuste not in MESES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Mês de reajuste inválido")
+    if not 1 <= (dados.aviso_previo_dias or 0) <= 365:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="O aviso prévio precisa ser entre 1 e 365 dias")
+    if dados.validade_dias is not None and not 1 <= dados.validade_dias <= 365:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A validade precisa ser entre 1 e 365 dias")
+    if not dados.itens:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Inclua pelo menos uma linha de valores na proposta")
+
+    novos_itens = [_montar_item_proposta(item, ordem) for ordem, item in enumerate(dados.itens)]
+
+    proposta.cliente_id = dados.cliente_id
+    proposta.cliente_nome = cliente_nome
+    proposta.destinatario = (dados.destinatario or "").strip() or None
+    proposta.cidade_emissao = (dados.cidade_emissao or "").strip() or "Florianópolis"
+    proposta.data_emissao = data_emissao
+    proposta.servico_subtitulo = (dados.servico_subtitulo or "").strip() or "Limpeza e conservação"
+    proposta.validade_dias = dados.validade_dias
+    proposta.mes_reajuste = mes_reajuste
+    proposta.aviso_previo_dias = dados.aviso_previo_dias
+    proposta.contato_nome = (dados.contato_nome or "").strip() or "Caroline Medeiros"
+    proposta.observacoes_proposta = (dados.observacoes_proposta or "").strip() or None
+    proposta.anotacoes_internas = (dados.anotacoes_internas or "").strip() or None
+    proposta.status = dados.status
+    proposta.atualizado_em = datetime.now(timezone.utc)
+    proposta.itens = [PropostaItem(**campos) for campos in novos_itens]
+
+
+def _proposta_ou_404(db: Session, proposta_id: int) -> PropostaComercial:
+    proposta = db.get(PropostaComercial, proposta_id)
+    if proposta is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Proposta não encontrada")
+    return proposta
+
+
+def _novo_numero_proposta(db: Session) -> str:
+    numeros = [n for (n,) in db.query(PropostaComercial.numero).all()]
+    return proximo_numero(numeros, hoje_brasilia())
+
+
+@app.get("/propostas-dados/config")
+def config_propostas(
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    """Listas e padroes que a tela usa para montar o formulario."""
+    funcoes = sorted(
+        {f for (f,) in db.query(PropostaTabelaPreco.funcao).distinct()}
+        | {f for (f,) in db.query(PropostaItem.funcao).distinct()}
+        | {"Aux. Serviços Gerais", "Porteiro", "Recepcionista", "Zelador"},
+        key=str.lower,
+    )
+    grupos = sorted({g for (g,) in db.query(PropostaItem.grupo).distinct()} | {"Limpeza", "Portaria", "Recepção"}, key=str.lower)
+    return {
+        "modos_calculo": MODOS_CALCULO,
+        "status": STATUS_PROPOSTA,
+        "dias_semana": DIAS_SEMANA,
+        "meses": MESES,
+        "semanas_mes_padrao": SEMANAS_MES_PADRAO,
+        "empresa": EMPRESA_PROPOSTA,
+        "funcoes": funcoes,
+        "grupos": grupos,
+        "padroes": {
+            "cidade_emissao": "Florianópolis",
+            "servico_subtitulo": "Limpeza e conservação",
+            "mes_reajuste": "janeiro",
+            "aviso_previo_dias": 30,
+            "contato_nome": "Caroline Medeiros",
+            "data_emissao": hoje_brasilia().isoformat(),
+        },
+    }
+
+
+@app.post("/propostas-dados/calcular")
+def calcular_proposta(
+    dados: PropostaCalculoEntrada,
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    """Previa da conta enquanto a proposta e preenchida (nao grava nada).
+    Linhas incompletas voltam com o erro em vez de derrubar a previa toda."""
+    itens = []
+    for ordem, entrada in enumerate(dados.itens):
+        try:
+            itens.append({"ok": True, **_serializar_item_proposta(_montar_item_proposta(entrada, ordem))})
+        except HTTPException as erro:
+            itens.append({"ok": False, "erro": erro.detail})
+    return {"itens": itens, "valor_total": round(sum(i["valor_mensal"] for i in itens if i["ok"]), 2)}
+
+
+@app.get("/propostas-dados/sugerir-preco")
+def sugerir_preco_proposta(
+    funcao: str,
+    modo_calculo: str,
+    vezes_por_semana: int,
+    horas_por_dia: float | None = None,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    """Preco de referencia da tabela para a funcao/frequencia (valor da hora ou por visita)."""
+    tabela = db.query(PropostaTabelaPreco).all()
+    sugestao = sugerir_preco(tabela, funcao, modo_calculo, vezes_por_semana, horas_por_dia)
+    if sugestao is None:
+        return {"encontrado": False}
+    linha = sugestao["linha"]
+    return {
+        "encontrado": True,
+        "exata": sugestao["exata"],
+        "valor": linha.valor,
+        "referencia": _serializar_tabela_preco(linha),
+    }
+
+
+def _serializar_tabela_preco(t: PropostaTabelaPreco) -> dict:
+    return {
+        "id": t.id,
+        "funcao": t.funcao,
+        "modo_calculo": t.modo_calculo,
+        "vezes_por_semana": t.vezes_por_semana,
+        "horas_por_dia": t.horas_por_dia,
+        "valor": t.valor,
+        "observacao": t.observacao,
+    }
+
+
+def _validar_tabela_preco(dados: PropostaTabelaPrecoEntrada) -> dict:
+    funcao = (dados.funcao or "").strip()
+    if not funcao:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Informe a função")
+    if dados.modo_calculo not in ("posto", "visita"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A tabela vale para posto (valor da hora) ou visita (valor por visita)")
+    if not 1 <= dados.vezes_por_semana <= 7:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Vezes por semana precisa ser de 1 a 7")
+    if dados.horas_por_dia is not None and not 0 < dados.horas_por_dia <= 24:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Horas por dia precisa ser entre 0 e 24")
+    if not dados.valor or dados.valor <= 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Informe o valor")
+    return {
+        "funcao": funcao,
+        "modo_calculo": dados.modo_calculo,
+        "vezes_por_semana": dados.vezes_por_semana,
+        "horas_por_dia": dados.horas_por_dia,
+        "valor": round(dados.valor, 2),
+        "observacao": (dados.observacao or "").strip() or None,
+    }
+
+
+@app.get("/propostas-dados/tabela-precos")
+def listar_tabela_precos(
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    linhas = db.query(PropostaTabelaPreco).all()
+    linhas.sort(key=lambda t: (t.funcao.lower(), t.modo_calculo, t.vezes_por_semana, t.horas_por_dia or 0))
+    return [_serializar_tabela_preco(t) for t in linhas]
+
+
+@app.post("/propostas-dados/tabela-precos", status_code=status.HTTP_201_CREATED)
+def criar_tabela_preco(
+    dados: PropostaTabelaPrecoEntrada,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    campos = _validar_tabela_preco(dados)
+    repetida = db.query(PropostaTabelaPreco).filter_by(
+        funcao=campos["funcao"], modo_calculo=campos["modo_calculo"],
+        vezes_por_semana=campos["vezes_por_semana"], horas_por_dia=campos["horas_por_dia"],
+    ).first()
+    if repetida is not None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Já existe um preço para essa função e frequência - edite o existente")
+    linha = PropostaTabelaPreco(**campos)
+    db.add(linha)
+    db.commit()
+    db.refresh(linha)
+    return _serializar_tabela_preco(linha)
+
+
+@app.put("/propostas-dados/tabela-precos/{linha_id}")
+def editar_tabela_preco(
+    linha_id: int,
+    dados: PropostaTabelaPrecoEntrada,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    linha = db.get(PropostaTabelaPreco, linha_id)
+    if linha is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Preço não encontrado")
+    for campo, valor in _validar_tabela_preco(dados).items():
+        setattr(linha, campo, valor)
+    linha.atualizado_em = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(linha)
+    return _serializar_tabela_preco(linha)
+
+
+@app.delete("/propostas-dados/tabela-precos/{linha_id}", status_code=status.HTTP_204_NO_CONTENT)
+def excluir_tabela_preco(
+    linha_id: int,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    linha = db.get(PropostaTabelaPreco, linha_id)
+    if linha is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Preço não encontrado")
+    db.delete(linha)
+    db.commit()
+
+
+@app.get("/propostas-dados")
+def listar_propostas(
+    status_filtro: str | None = None,
+    busca: str | None = None,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    query = db.query(PropostaComercial)
+    if status_filtro:
+        query = query.filter(PropostaComercial.status == status_filtro)
+    if busca and busca.strip():
+        termo = f"%{busca.strip()}%"
+        query = query.filter(
+            PropostaComercial.cliente_nome.ilike(termo)
+            | PropostaComercial.numero.ilike(termo)
+            | PropostaComercial.destinatario.ilike(termo)
+        )
+    propostas = query.order_by(PropostaComercial.data_emissao.desc(), PropostaComercial.id.desc()).all()
+    lista = [serializar_proposta(p, com_itens=False) for p in propostas]
+    totais = {s["chave"]: {"quantidade": 0, "valor": 0.0} for s in STATUS_PROPOSTA}
+    for p in lista:
+        totais[p["status"]]["quantidade"] += 1
+        totais[p["status"]]["valor"] = round(totais[p["status"]]["valor"] + p["valor_total"], 2)
+    return {"propostas": lista, "totais_por_status": totais}
+
+
+@app.post("/propostas-dados", status_code=status.HTTP_201_CREATED)
+def criar_proposta(
+    dados: PropostaEntrada,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    proposta = PropostaComercial(numero=_novo_numero_proposta(db), criado_por_id=usuario.id)
+    _aplicar_dados_proposta(db, proposta, dados)
+    db.add(proposta)
+    db.commit()
+    db.refresh(proposta)
+    return serializar_proposta(proposta)
+
+
+@app.get("/propostas-dados/{proposta_id}")
+def detalhe_proposta(
+    proposta_id: int,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    return serializar_proposta(_proposta_ou_404(db, proposta_id))
+
+
+@app.put("/propostas-dados/{proposta_id}")
+def editar_proposta(
+    proposta_id: int,
+    dados: PropostaEntrada,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    proposta = _proposta_ou_404(db, proposta_id)
+    _aplicar_dados_proposta(db, proposta, dados)
+    db.commit()
+    db.refresh(proposta)
+    return serializar_proposta(proposta)
+
+
+@app.patch("/propostas-dados/{proposta_id}/status")
+def mudar_status_proposta(
+    proposta_id: int,
+    dados: PropostaStatusUpdate,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    if dados.status not in CHAVES_STATUS_PROPOSTA:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Situação da proposta inválida")
+    proposta = _proposta_ou_404(db, proposta_id)
+    proposta.status = dados.status
+    proposta.atualizado_em = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(proposta)
+    return serializar_proposta(proposta, com_itens=False)
+
+
+@app.post("/propostas-dados/{proposta_id}/duplicar", status_code=status.HTTP_201_CREATED)
+def duplicar_proposta(
+    proposta_id: int,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    """Copia uma proposta (todas as linhas) como rascunho novo, com a data de hoje -
+    o jeito rapido de fazer a proposta de um cliente parecido."""
+    origem = _proposta_ou_404(db, proposta_id)
+    copia = PropostaComercial(
+        numero=_novo_numero_proposta(db),
+        status="rascunho",
+        cliente_id=origem.cliente_id,
+        cliente_nome=origem.cliente_nome,
+        destinatario=origem.destinatario,
+        cidade_emissao=origem.cidade_emissao,
+        data_emissao=hoje_brasilia(),
+        servico_subtitulo=origem.servico_subtitulo,
+        validade_dias=origem.validade_dias,
+        mes_reajuste=origem.mes_reajuste,
+        aviso_previo_dias=origem.aviso_previo_dias,
+        contato_nome=origem.contato_nome,
+        observacoes_proposta=origem.observacoes_proposta,
+        anotacoes_internas=f"Copiada da proposta {origem.numero}.",
+        criado_por_id=usuario.id,
+    )
+    colunas = [c.name for c in PropostaItem.__table__.columns if c.name not in ("id", "proposta_id")]
+    copia.itens = [PropostaItem(**{c: getattr(i, c) for c in colunas}) for i in origem.itens]
+    db.add(copia)
+    db.commit()
+    db.refresh(copia)
+    return serializar_proposta(copia)
+
+
+@app.delete("/propostas-dados/{proposta_id}", status_code=status.HTTP_204_NO_CONTENT)
+def excluir_proposta(
+    proposta_id: int,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    db.delete(_proposta_ou_404(db, proposta_id))
+    db.commit()
+
+
+@app.get("/propostas-dados/{proposta_id}/pdf")
+def pdf_proposta(
+    proposta_id: int,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    proposta = _proposta_ou_404(db, proposta_id)
+    conteudo = gerar_pdf_proposta(serializar_proposta(proposta))
+    nome_cliente = re.sub(r"[^A-Za-z0-9]+", "-", unicodedata.normalize("NFKD", proposta.cliente_nome)
+                          .encode("ascii", "ignore").decode()).strip("-") or "cliente"
+    nome_arquivo = f"Proposta-CORDSUL-{proposta.numero}-{nome_cliente}.pdf"
+    return StreamingResponse(
+        BytesIO(conteudo),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{nome_arquivo}"'},
+    )

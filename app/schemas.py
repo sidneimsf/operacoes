@@ -479,3 +479,55 @@ class RetornoDocumentoMarcarTodos(BaseModel):
     ano: int
     mes: int
     situacao: str = "ok"
+
+
+class PropostaItemEntrada(BaseModel):
+    grupo: str = "Limpeza"
+    quantidade: int = 1
+    funcao: str
+    modo_calculo: str = "posto"  # posto | visita | fixo
+    dias_semana: list[str] = []
+    vezes_por_semana: int | None = None
+    horas_por_dia: float | None = None
+    valor_hora: float | None = None
+    valor_visita: float | None = None
+    semanas_mes: float | None = None
+    com_produtos: bool = False
+    frequencia_texto: str | None = None
+    carga_horaria_texto: str | None = None
+    valor_manual: bool = False
+    valor_mensal: float | None = None  # usado quando valor_manual ou modo fixo
+
+
+class PropostaEntrada(BaseModel):
+    cliente_id: int | None = None
+    cliente_nome: str
+    destinatario: str | None = None
+    cidade_emissao: str = "Florianópolis"
+    data_emissao: str
+    servico_subtitulo: str = "Limpeza e conservação"
+    validade_dias: int | None = None
+    mes_reajuste: str = "janeiro"
+    aviso_previo_dias: int = 30
+    contato_nome: str = "Caroline Medeiros"
+    observacoes_proposta: str | None = None
+    anotacoes_internas: str | None = None
+    status: str = "rascunho"
+    itens: list[PropostaItemEntrada] = []
+
+
+class PropostaCalculoEntrada(BaseModel):
+    itens: list[PropostaItemEntrada] = []
+
+
+class PropostaStatusUpdate(BaseModel):
+    status: str
+
+
+class PropostaTabelaPrecoEntrada(BaseModel):
+    funcao: str
+    modo_calculo: str  # posto | visita
+    vezes_por_semana: int
+    horas_por_dia: float | None = None
+    valor: float
+    observacao: str | None = None

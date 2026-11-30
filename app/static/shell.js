@@ -24,6 +24,7 @@ const Shell = (() => {
     'mapa-clientes': '<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/>',
     'retorno-documentos': '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v5h5"/><path d="m9 14 2 2 4-4"/>',
     gerencia: '<path d="M4 4h16v16H4z"/><path d="M4 9h16M9 9v11M13 13h4M13 17h4"/>',
+    'proposta-comercial': '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>',
     empresas: '<path d="M3 21h18M6 21V5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v16M9 8h1M13 8h1M9 12h1M13 12h1M9 16h1M13 16h1M14 21v-6h4a1 1 0 0 1 1 1v5"/>',
   };
 
@@ -50,7 +51,11 @@ const Shell = (() => {
     { key: 'permissoes', label: 'Permissões', href: '/permissoes', apenasSuperAdmin: true },
     // fixo por e-mail no backend (eh_gerencia); so aparece depois que /minhas-permissoes confirma
     { key: 'gerencia', label: 'Gerência', href: '/gerencia', moduloPermissao: 'gerencia', ocultoPorPadrao: true },
+    // submenu da Gerencia; modulo "propostas" - por padrao so administradores (liberavel em Permissoes)
+    { key: 'proposta-comercial', label: 'Proposta Comercial', href: '/proposta-comercial', moduloPermissao: 'propostas', ocultoPorPadrao: true, submenu: true },
   ];
+
+  let paginaAtivaMenu = null;
 
   function autenticacao() {
     const bruto = localStorage.getItem('operacoes_auth');
@@ -134,8 +139,9 @@ const Shell = (() => {
 
           if (temAcesso && !link) {
             // usuario tem permissao (override liberado) mas o item estava escondido - adiciona no final do menu, dentro do <nav> correto
+            const classes = `nav-item${item.submenu ? ' nav-subitem' : ''}${item.key === paginaAtivaMenu ? ' active' : ''}`;
             const novoLinkHtml = `
-              <a class="nav-item" href="${item.href}">
+              <a class="${classes}" href="${item.href}">
                 ${icone(item.key)}
                 <span>${item.label}</span>
               </a>
@@ -194,6 +200,7 @@ const Shell = (() => {
   function montar(paginaAtiva, tituloTopbar) {
     const auth = autenticacao();
     if (!auth) return null;
+    paginaAtivaMenu = paginaAtiva;
 
     const itensVisiveis = NAV_ITEMS.filter((item) => {
       if (item.apenasSuperAdmin) return !!auth.super_admin;

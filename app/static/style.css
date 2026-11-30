@@ -4508,3 +4508,102 @@ button {
 .ret-opcao .ret-chip {
   cursor: inherit;
 }
+
+/* ---------- Proposta Comercial (Gerencia) ---------- */
+
+.prop-btn-auto { width: auto; padding: 10px 20px; margin-top: 0; }
+.prop-btn-largo { width: 100%; margin-top: 8px; }
+.prop-btn-mini { padding: 4px 10px; font-size: 12px; }
+.prop-btn-mini:disabled { opacity: 0.4; cursor: default; }
+.prop-btn-perigo { color: var(--danger); }
+.prop-dica { font-size: 13px; color: var(--text-muted); margin: 0 0 14px; line-height: 1.5; }
+.prop-kpi-valor { font-size: 12.5px; color: var(--text-muted); margin-top: 4px; }
+.prop-numero { margin-left: 10px; font-size: 13px; color: var(--text-muted); font-weight: 600; }
+.prop-acoes { white-space: nowrap; }
+.prop-acoes .btn-ghost + .btn-ghost { margin-left: 4px; }
+.prop-resumo-itens { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--text-muted); }
+
+.prop-status-select { border: 1px solid var(--border); border-radius: 20px; padding: 4px 10px; font-size: 12.5px; font-weight: 600; background: var(--surface-2); color: var(--text); }
+.prop-status-enviada { background: rgba(47, 91, 158, 0.12); color: #2f5b9e; }
+.prop-status-aceita { background: rgba(31, 107, 65, 0.12); color: var(--success); }
+.prop-status-recusada { background: var(--danger-bg); color: var(--danger); }
+
+.prop-form-tabela { display: grid; grid-template-columns: 2fr 1.6fr 1fr 1fr 1fr 1.6fr; gap: 12px; align-items: end; margin-bottom: 18px; }
+.prop-form-tabela .field { margin-bottom: 0; }
+.prop-form-tabela-acoes { grid-column: 1 / -1; display: flex; gap: 10px; }
+.prop-form-tabela .error-message { grid-column: 1 / -1; margin: 0; }
+
+.prop-editor-grade { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 20px; align-items: start; }
+.prop-secao { margin-bottom: 18px; }
+.prop-secao h3 { margin: 0 0 14px; font-size: 16px; }
+.prop-secao-topo { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; }
+.prop-secao-topo h3 { margin: 0; }
+.prop-campos { display: grid; gap: 0 14px; }
+.prop-campos-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.prop-campos-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.prop-campos-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.prop-campo-largo { grid-column: span 2; }
+
+.prop-linha { border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: var(--radius); padding: 14px 16px 12px; margin-bottom: 14px; background: var(--surface); }
+.prop-linha-topo { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 8px; flex-wrap: wrap; }
+.prop-linha-botoes { display: flex; gap: 4px; flex-wrap: wrap; }
+.prop-explicacao { font-size: 12px; color: var(--text-muted); margin-top: 5px; }
+
+.prop-dias { display: flex; gap: 6px; flex-wrap: wrap; }
+.prop-dia { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px; padding: 7px 0; width: 48px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.prop-dia.ativo { background: var(--accent); border-color: var(--accent); color: #fff; }
+.prop-atalhos { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.prop-atalho { border: 1px dashed var(--border); background: transparent; color: var(--text-muted); border-radius: 14px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+.prop-atalho:hover { border-color: var(--accent); color: var(--accent); }
+.prop-vezes { margin-top: 8px; font-size: 13px; color: var(--text-muted); }
+.prop-vezes[hidden] { display: none; }
+.field .prop-vezes input { width: 70px; padding: 6px 8px; display: inline-block; margin: 0 4px; }
+
+/* campos que dependem do modo de calculo */
+.prop-linha[data-modo="posto"] .prop-so-visita,
+.prop-linha[data-modo="posto"] .prop-so-fixo,
+.prop-linha[data-modo="visita"] .prop-so-posto,
+.prop-linha[data-modo="visita"] .prop-so-fixo,
+.prop-linha[data-modo="fixo"] .prop-so-posto,
+.prop-linha[data-modo="fixo"] .prop-so-visita,
+.prop-linha[data-modo="fixo"] .prop-nao-fixo { display: none; }
+
+.prop-sugestao { font-size: 12.5px; color: var(--text-muted); margin: -8px 0 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.prop-sugestao:empty { display: none; }
+.prop-sugestao-vazia { font-style: italic; }
+.prop-check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; margin: 0 0 10px; cursor: pointer; color: var(--text); }
+.prop-check input { width: auto; margin: 0; }
+.prop-avancado { margin: 4px 0 12px; }
+.prop-avancado > summary { cursor: pointer; font-size: 13px; color: var(--accent); font-weight: 600; padding: 4px 0 8px; }
+
+.prop-resultado { background: var(--surface-2); border-radius: var(--radius); padding: 12px 14px; font-size: 13px; }
+.prop-resultado-conta { color: var(--text-muted); line-height: 1.6; }
+.prop-resultado-conta strong { color: var(--text); }
+.prop-textos-pdf { margin-top: 4px; font-style: italic; }
+.prop-falta { color: var(--danger); }
+.prop-resultado-valor { margin-top: 10px; }
+.prop-ajuste { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.prop-ajuste[hidden] { display: none; }
+.prop-ajuste input { width: 150px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 14px; }
+.prop-arredondar { font-size: 12px; color: var(--text-muted); display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+.prop-resultado-final { margin-top: 8px; font-size: 14px; }
+.prop-resultado-final strong { font-size: 16px; color: var(--accent); }
+
+.prop-resumo { position: sticky; top: 16px; }
+.prop-resumo-rotulo { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); }
+.prop-resumo-total { font-size: 28px; font-weight: 700; color: var(--accent); margin: 4px 0 12px; }
+.prop-resumo-linhas { border-top: 1px solid var(--border); padding-top: 8px; margin-bottom: 14px; }
+.prop-resumo-linha { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; padding: 3px 0; color: var(--text-muted); }
+.prop-resumo-linha strong { color: var(--text); white-space: nowrap; }
+.prop-resumo .error-message { margin-bottom: 10px; }
+
+@media (max-width: 1100px) {
+  .prop-editor-grade { grid-template-columns: 1fr; }
+  .prop-resumo { position: static; }
+  .prop-form-tabela { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .prop-campos-3, .prop-campos-4, .prop-campos-2 { grid-template-columns: 1fr; }
+  .prop-campo-largo { grid-column: auto; }
+  .prop-form-tabela { grid-template-columns: 1fr; }
+}

@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Proposta Comercial · operações</title>
+<link rel="icon" type="image/x-icon" href="/static/favicon.ico">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="manifest" href="/static/manifest.json">
+<meta name="theme-color" content="#17354f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Operações">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<div class="app-shell" id="app-shell">
+  <div class="main-area">
+    <div class="topbar" id="topbar">
+      <h1 id="topbar-title"></h1>
+    </div>
+    <div class="content">
+
+      <!-- ===== LISTA ===== -->
+      <div id="prop-tela-lista">
+        <div class="tabs-relatorio" id="prop-abas">
+          <button class="tab-relatorio ativa" data-aba="propostas">Propostas</button>
+          <button class="tab-relatorio" data-aba="tabela">Tabela de preços</button>
+        </div>
+
+        <div id="prop-aba-propostas">
+          <div class="kpi-grid" id="prop-kpis"></div>
+          <div class="filter-row">
+            <div class="field">
+              <label for="prop-busca">Buscar</label>
+              <input type="search" id="prop-busca" placeholder="Cliente, número ou destinatário">
+            </div>
+            <div class="field">
+              <label for="prop-filtro-status">Situação</label>
+              <select id="prop-filtro-status"><option value="">Todas</option></select>
+            </div>
+            <div class="field" style="margin-left: auto;">
+              <button class="btn-primary prop-btn-auto" id="prop-btn-nova">+ Nova proposta</button>
+            </div>
+          </div>
+          <div id="prop-lista"><div class="loading-state">Carregando...</div></div>
+        </div>
+
+        <div id="prop-aba-tabela" hidden>
+          <p class="prop-dica">
+            Preço de referência por função e frequência: <strong>posto fixo</strong> usa o valor da hora,
+            <strong>pacote por visita</strong> usa o valor de cada visita. Ao montar uma proposta, o preço daqui
+            é sugerido automaticamente (1x por semana tem um preço, 5x por semana outro). Deixe "horas por dia"
+            vazio para valer em qualquer carga horária.
+          </p>
+          <form class="dash-card prop-form-tabela" id="prop-form-tabela">
+            <div class="field">
+              <label for="tp-funcao">Função</label>
+              <input type="text" id="tp-funcao" list="prop-lista-funcoes" required placeholder="Ex: Aux. Serviços Gerais">
+            </div>
+            <div class="field">
+              <label for="tp-modo">Cálculo</label>
+              <select id="tp-modo">
+                <option value="posto">Posto fixo (valor da hora)</option>
+                <option value="visita">Pacote por visita</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="tp-vezes">Vezes por semana</label>
+              <input type="number" id="tp-vezes" min="1" max="7" value="5" required>
+            </div>
+            <div class="field">
+              <label for="tp-horas">Horas por dia (opcional)</label>
+              <input type="number" id="tp-horas" min="0.5" max="24" step="0.5" placeholder="Qualquer">
+            </div>
+            <div class="field">
+              <label for="tp-valor" id="tp-valor-label">Valor da hora (R$)</label>
+              <input type="number" id="tp-valor" min="0.01" step="0.01" required>
+            </div>
+            <div class="field">
+              <label for="tp-obs">Observação</label>
+              <input type="text" id="tp-obs" maxlength="200">
+            </div>
+            <div class="field prop-form-tabela-acoes">
+              <button type="submit" class="btn-primary prop-btn-auto" id="tp-salvar">Adicionar preço</button>
+              <button type="button" class="btn-ghost" id="tp-cancelar" hidden>Cancelar edição</button>
+            </div>
+            <div class="error-message" id="tp-erro"></div>
+          </form>
+          <div id="prop-tabela-precos"><div class="loading-state">Carregando...</div></div>
+        </div>
+      </div>
+
+      <!-- ===== EDITOR ===== -->
+      <form id="prop-tela-editor" hidden novalidate>
+        <div class="avisos-header">
+          <div>
+            <span class="section-title" style="margin: 0;" id="prop-editor-titulo">Nova proposta</span>
+            <span class="prop-numero" id="prop-editor-numero"></span>
+          </div>
+          <button type="button" class="btn-ghost" id="prop-btn-voltar">← Voltar para a lista</button>
+        </div>
+
+        <div class="prop-editor-grade">
+          <div class="prop-editor-principal">
+
+            <section class="dash-card prop-secao">
+              <h3>1. Para quem é a proposta</h3>
+              <div class="prop-campos prop-campos-3">
+                <div class="field">
+                  <label for="pe-cliente-existente">Cliente já cadastrado (opcional)</label>
+                  <select id="pe-cliente-existente"><option value="">— Cliente novo / prospect —</option></select>
+                </div>
+                <div class="field">
+                  <label for="pe-cliente-nome">Nome na proposta ("Preparada para") *</label>
+                  <input type="text" id="pe-cliente-nome" maxlength="200" placeholder="Ex: KOMCORP">
+                </div>
+                <div class="field">
+                  <label for="pe-destinatario">Quem vai receber</label>
+                  <input type="text" id="pe-destinatario" maxlength="150" placeholder="Ex: Sra. Bruna">
+                </div>
+                <div class="field">
+                  <label for="pe-cidade">Cidade da emissão</label>
+                  <input type="text" id="pe-cidade" maxlength="100">
+                </div>
+                <div class="field">
+                  <label for="pe-data">Data da emissão</label>
+                  <input type="date" id="pe-data">
+                </div>
+                <div class="field">
+                  <label for="pe-subtitulo">Serviço (subtítulo da capa)</label>
+                  <input type="text" id="pe-subtitulo" maxlength="150">
+                </div>
+              </div>
+            </section>
+
+            <section class="dash-card prop-secao">
+              <div class="prop-secao-topo">
+                <h3>2. Valores da proposta</h3>
+                <button type="button" class="btn-ghost" id="prop-btn-add-linha">+ Adicionar linha</button>
+              </div>
+              <p class="prop-dica">
+                Cada linha vira uma linha da tabela "Valores da proposta" no PDF. Linhas com o mesmo
+                <strong>grupo</strong> (Limpeza, Portaria...) ficam na mesma tabela.
+              </p>
+              <div id="prop-linhas"></div>
+            </section>
+
+            <section class="dash-card prop-secao">
+              <h3>3. Condições</h3>
+              <div class="prop-campos prop-campos-3">
+                <div class="field">
+                  <label for="pe-reajuste">Mês do reajuste (dissídio)</label>
+                  <select id="pe-reajuste"></select>
+                </div>
+                <div class="field">
+                  <label for="pe-aviso">Aviso prévio da rescisão (dias)</label>
+                  <input type="number" id="pe-aviso" min="1" max="365">
+                </div>
+                <div class="field">
+                  <label for="pe-validade">Validade da proposta (dias, opcional)</label>
+                  <input type="number" id="pe-validade" min="1" max="365" placeholder="Sem validade">
+                </div>
+              </div>
+              <div class="field">
+                <label for="pe-observacoes">Observações (saem no PDF, num quadro depois do pagamento)</label>
+                <textarea id="pe-observacoes" rows="3" maxlength="2000" placeholder="Ex: início previsto, itens inclusos..."></textarea>
+              </div>
+            </section>
+
+            <section class="dash-card prop-secao">
+              <h3>4. Contato e controle interno</h3>
+              <div class="prop-campos prop-campos-3">
+                <div class="field">
+                  <label for="pe-contato">Contato (última página)</label>
+                  <input type="text" id="pe-contato" maxlength="150">
+                </div>
+                <div class="field">
+                  <label for="pe-status">Situação</label>
+                  <select id="pe-status"></select>
+                </div>
+              </div>
+              <div class="field">
+                <label for="pe-anotacoes">Anotações internas (não saem no PDF)</label>
+                <textarea id="pe-anotacoes" rows="2" maxlength="2000" placeholder="Negociação, concorrentes, próximos passos..."></textarea>
+              </div>
+            </section>
+          </div>
+
+          <aside class="prop-editor-lateral">
+            <div class="dash-card prop-resumo">
+              <div class="prop-resumo-rotulo">Valor total mensal</div>
+              <div class="prop-resumo-total" id="prop-resumo-total">R$ 0,00</div>
+              <div id="prop-resumo-linhas" class="prop-resumo-linhas"></div>
+              <div class="error-message" id="prop-editor-erro"></div>
+              <button type="submit" class="btn-primary" id="prop-btn-salvar">Salvar proposta</button>
+              <button type="button" class="btn-ghost prop-btn-largo" id="prop-btn-salvar-pdf">Salvar e abrir PDF</button>
+            </div>
+          </aside>
+        </div>
+      </form>
+
+      <datalist id="prop-lista-funcoes"></datalist>
+      <datalist id="prop-lista-grupos"></datalist>
+
+    </div>
+  </div>
+</div>
+
+<script src="/static/shell.js"></script>
+<script src="/static/proposta-comercial.js"></script>
+</body>
+</html>

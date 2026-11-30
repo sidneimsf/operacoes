@@ -977,3 +977,102 @@ class RetornoDocumento(Base):
 
     def __repr__(self) -> str:
         return f"<RetornoDocumento colaborador={self.colaborador_id} {self.mes:02d}/{self.ano} {self.documento}>"
+
+
+class PropostaComercial(Base):
+    """
+    Proposta comercial (menu Gerencia > Proposta Comercial): os dados que
+    mudam de cliente para cliente no modelo "Proposta CORDSUL - Clean
+    Vermelha". O PDF e montado por proposta_pdf.py; os valores de cada
+    linha ficam em PropostaItem.
+    """
+    __tablename__ = "propostas_comerciais"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    numero: Mapped[str] = mapped_column(String(20), nullable=False, unique=True)  # ex: 2026-0007
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="rascunho")  # rascunho | enviada | aceita | recusada
+    cliente_id: Mapped[int | None] = mapped_column(ForeignKey("clientes.id"), nullable=True)  # se ja for cliente
+    cliente_nome: Mapped[str] = mapped_column(String(200), nullable=False)  # "Preparada para"
+    destinatario: Mapped[str | None] = mapped_column(String(150), nullable=True)  # ex: Sra. Bruna
+    cidade_emissao: Mapped[str] = mapped_column(String(100), nullable=False, default="Florianópolis")
+    data_emissao: Mapped[date] = mapped_column(Date, nullable=False)
+    servico_subtitulo: Mapped[str] = mapped_column(String(150), nullable=False, default="Limpeza e conservação")
+    validade_dias: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    mes_reajuste: Mapped[str] = mapped_column(String(20), nullable=False, default="janeiro")
+    aviso_previo_dias: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
+    contato_nome: Mapped[str] = mapped_column(String(150), nullable=False, default="Caroline Medeiros")
+    observacoes_proposta: Mapped[str | None] = mapped_column(Text, nullable=True)  # sai no PDF
+    anotacoes_internas: Mapped[str | None] = mapped_column(Text, nullable=True)  # nao sai no PDF
+    criado_por_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"), nullable=False)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora_utc)
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora_utc)
+
+    cliente: Mapped["Cliente | None"] = relationship()
+    criado_por: Mapped["Usuario"] = relationship()
+    itens: Mapped[list["PropostaItem"]] = relationship(
+        back_populates="proposta", cascade="all, delete-orphan", order_by="PropostaItem.ordem"
+    )
+
+    def __repr__(self) -> str:
+        return f"<PropostaComercial {self.numero} {self.cliente_nome}>"
+
+
+class PropostaItem(Base):
+    """
+    Uma linha da tabela "Valores da proposta". O valor mensal sai de um de
+    tres modos de calculo:
+      - posto:  qtd x horas/dia x vezes por semana x semanas no mes x valor da hora
+      - visita: qtd x vezes por semana x semanas no mes x valor por visita
+      - fixo:   valor mensal digitado
+    valor_calculado guarda a conta; valor_mensal e o que vai para o PDF
+    (igual ao calculado, ou ajustado/arredondado a mao).
+    """
+    __tablename__ = "proposta_itens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    proposta_id: Mapped[int] = mapped_column(ForeignKey("propostas_comerciais.id"), nullable=False, index=True)
+    ordem: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    grupo: Mapped[str] = mapped_column(String(60), nullable=False, default="Limpeza")  # titulo da tabela no PDF
+    quantidade: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    funcao: Mapped[str] = mapped_column(String(100), nullable=False)
+    modo_calculo: Mapped[str] = mapped_column(String(10), nullable=False, default="posto")  # posto | visita | fixo
+    dias_semana: Mapped[list] = mapped_column(JSON, nullable=False, default=list)  # ["seg", "qua", ...] - opcional
+    vezes_por_semana: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    horas_por_dia: Mapped[float | None] = mapped_column(Float, nullable=True)
+    valor_hora: Mapped[float | None] = mapped_column(Float, nullable=True)
+    valor_visita: Mapped[float | None] = mapped_column(Float, nullable=True)
+    semanas_mes: Mapped[float] = mapped_column(Float, nullable=False, default=4.33)
+    com_produtos: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    frequencia_texto: Mapped[str | None] = mapped_column(String(120), nullable=True)  # sobrescreve o texto automatico
+    carga_horaria_texto: Mapped[str | None] = mapped_column(String(120), nullable=True)  # sobrescreve o texto automatico
+    valor_calculado: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    valor_mensal: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    valor_manual: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)  # valor_mensal ajustado a mao
+
+    proposta: Mapped["PropostaComercial"] = relationship(back_populates="itens")
+
+    def __repr__(self) -> str:
+        return f"<PropostaItem {self.quantidade}x {self.funcao} R${self.valor_mensal}>"
+
+
+class PropostaTabelaPreco(Base):
+    """
+    Tabela de precos de referencia das propostas: valor da hora (modo posto)
+    ou valor por visita (modo visita) por funcao e frequencia semanal -
+    1x por semana tem um preco, 5x por semana outro. Ao montar uma linha da
+    proposta a tela sugere o preco daqui (pode ser alterado na proposta).
+    horas_por_dia vazio vale para qualquer carga.
+    """
+    __tablename__ = "proposta_tabela_precos"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    funcao: Mapped[str] = mapped_column(String(100), nullable=False)
+    modo_calculo: Mapped[str] = mapped_column(String(10), nullable=False)  # posto | visita
+    vezes_por_semana: Mapped[int] = mapped_column(Integer, nullable=False)
+    horas_por_dia: Mapped[float | None] = mapped_column(Float, nullable=True)
+    valor: Mapped[float] = mapped_column(Float, nullable=False)
+    observacao: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora_utc)
+
+    def __repr__(self) -> str:
+        return f"<PropostaTabelaPreco {self.funcao} {self.modo_calculo} {self.vezes_por_semana}x R${self.valor}>"
