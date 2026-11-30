@@ -23,6 +23,7 @@ from audios_visita import apagar_audios_expirados, transcrever_audios_pendentes
 from alertas_crm import verificar_e_enviar_crm
 from alertas_custos import verificar_e_enviar_custos
 from alertas_experiencia import verificar_e_enviar_experiencias
+from email_alertas import envio_email_ativo
 from apscheduler.schedulers.background import BackgroundScheduler
 from crm_saude import (
     CATEGORIAS_MOTIVO,
@@ -316,10 +317,15 @@ def job_limpar_avisos_excluidos():
 
 
 agendador = BackgroundScheduler()
-agendador.add_job(job_verificar_asos, "cron", hour=8, minute=0)
-agendador.add_job(job_verificar_custos, "cron", hour=19, minute=0)
-agendador.add_job(job_verificar_experiencias, "cron", hour=8, minute=10)
-agendador.add_job(job_verificar_crm, "cron", day_of_week="mon", hour=8, minute=20)
+# Os quatro jobs abaixo so existem para mandar e-mail: com o envio desligado
+# (padrao - ver ENVIO_EMAIL_ATIVO em email_alertas.py) nem sao agendados.
+if envio_email_ativo():
+    agendador.add_job(job_verificar_asos, "cron", hour=8, minute=0)
+    agendador.add_job(job_verificar_custos, "cron", hour=19, minute=0)
+    agendador.add_job(job_verificar_experiencias, "cron", hour=8, minute=10)
+    agendador.add_job(job_verificar_crm, "cron", day_of_week="mon", hour=8, minute=20)
+else:
+    print("[email] envio de e-mails desligado - alertas de ASO, reembolso, experiencia e CRM nao agendados")
 agendador.add_job(job_limpar_avisos_excluidos, "interval", minutes=10)
 agendador.add_job(job_transcrever_audios, "interval", seconds=30, max_instances=1, coalesce=True)
 agendador.add_job(job_apagar_audios_expirados, "cron", minute=30)

@@ -6,6 +6,12 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
 
+def envio_email_ativo() -> bool:
+    """Chave geral dos e-mails do sistema. Desligada por padrao: so envia com
+    ENVIO_EMAIL_ATIVO=true no .env."""
+    return os.environ.get("ENVIO_EMAIL_ATIVO", "false").strip().lower() in ("1", "true", "sim", "yes")
+
+
 def smtp_configurado() -> bool:
     return bool(os.environ.get("SMTP_HOST") and os.environ.get("SMTP_USER") and os.environ.get("SMTP_PASSWORD"))
 
@@ -23,6 +29,10 @@ def enviar_email(
 
     anexos: lista de tuplas (caminho_no_disco, nome_original_do_arquivo).
     """
+    if not envio_email_ativo():
+        print(f"[email] envio desligado (ENVIO_EMAIL_ATIVO) - nao enviado: {assunto}")
+        return
+
     if not smtp_configurado():
         raise RuntimeError(
             "SMTP nao configurado. Defina SMTP_HOST, SMTP_PORT, SMTP_USER, "
