@@ -9,6 +9,10 @@ limit_req_zone $binary_remote_addr zone=operacoes_login:10m rate=10r/m;
 server {
     server_name operacoes.cordsul.com.br;
 
+    # padrao do nginx e 1MB: foto de celular passa disso e voltava 413.
+    # O backend ja limita cada arquivo a 10MB (TAMANHO_MAXIMO_ARQUIVO).
+    client_max_body_size 25M;
+
     location = /auth/login {
         limit_req zone=operacoes_login burst=5 nodelay;
         limit_req_status 429;

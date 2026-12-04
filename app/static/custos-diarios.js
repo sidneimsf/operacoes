@@ -548,6 +548,52 @@ function fecharModalCusto() {
   document.getElementById('novo-custo-modal-overlay').hidden = true;
 }
 
+// Foto da camera do celular passa facil de 1MB (limite padrao do nginx) e era
+// recusada antes de chegar no backend. Reduz a imagem para no maximo 1600px
+// em JPEG antes de enviar; PDF e imagem pequena vao como estao.
+const LADO_MAXIMO_FOTO = 1600;
+const TAMANHO_PARA_COMPRIMIR = 700 * 1024;
+
+function carregarImagem(arquivo) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(arquivo);
+    const imagem = new Image();
+    imagem.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(imagem);
+    };
+    imagem.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('imagem invalida'));
+    };
+    imagem.src = url;
+  });
+}
+
+async function comprimirFoto(arquivo) {
+  const ehImagem = (arquivo.type || '').startsWith('image/') || /\.(jpe?g|png|heic|heif)$/i.test(arquivo.name || '');
+  if (!ehImagem || arquivo.size <= TAMANHO_PARA_COMPRIMIR) return arquivo;
+
+  try {
+    const imagem = await carregarImagem(arquivo);
+    const escala = Math.min(1, LADO_MAXIMO_FOTO / Math.max(imagem.naturalWidth, imagem.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(imagem.naturalWidth * escala);
+    canvas.height = Math.round(imagem.naturalHeight * escala);
+    canvas.getContext('2d').drawImage(imagem, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.8));
+    if (!blob) return arquivo;
+    const nomeBase = (arquivo.name || 'foto').replace(/\.[^.]*$/, '') || 'foto';
+    return new File([blob], `${nomeBase}.jpg`, { type: 'image/jpeg' });
+  } catch (_) {
+    return arquivo; // nao conseguiu ler (ex.: formato nao suportado) - manda o original
+  }
+}
+
+async function prepararArquivos(listaArquivos) {
+  return Promise.all(Array.from(listaArquivos).map(comprimirFoto));
+}
+
 async function enviarFormData(caminho, formData) {
   const autenticacao = Shell.autenticacao();
   if (!autenticacao) return null;
@@ -561,6 +607,11 @@ async function enviarFormData(caminho, formData) {
   if (resposta.status === 401) {
     Shell.sair();
     return null;
+  }
+  if (resposta.status === 413) {
+    const erro = new Error(`Falha ao chamar ${caminho}`);
+    erro.detalhe = 'Arquivo grande demais para enviar. Tente uma foto menor ou um PDF.';
+    throw erro;
   }
   if (!resposta.ok) {
     const erro = new Error(`Falha ao chamar ${caminho}`);
@@ -612,7 +663,7 @@ async function salvarCusto(evento) {
       const novosArquivos = document.getElementById('custo-comprovante').files;
       if (novosArquivos.length > 0) {
         const formDataAnexos = new FormData();
-        Array.from(novosArquivos).forEach((arquivo) => formDataAnexos.append('arquivos', arquivo));
+        (await prepararArquivos(novosArquivos)).forEach((arquivo) => formDataAnexos.append('arquivos', arquivo));
         await enviarFormData(`/custos-diarios-dados/${custoIdEmEdicao}/anexos`, formDataAnexos);
       }
     } else {
@@ -644,7 +695,7 @@ async function salvarCusto(evento) {
         if (statusValor) formData.append('status_diaria', statusValor);
       }
       const arquivos = document.getElementById('custo-comprovante').files;
-      Array.from(arquivos).forEach((arquivo) => formData.append('comprovantes', arquivo));
+      (await prepararArquivos(arquivos)).forEach((arquivo) => formData.append('comprovantes', arquivo));
       await enviarFormData('/custos-diarios-dados', formData);
     }
     fecharModalCusto();
