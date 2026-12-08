@@ -29,8 +29,10 @@ const Shell = (() => {
     empresas: '<path d="M3 21h18M6 21V5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v16M9 8h1M13 8h1M9 12h1M13 12h1M9 16h1M13 16h1M14 21v-6h4a1 1 0 0 1 1 1v5"/>',
   };
 
-  const NAV_ITEMS = [
-    { key: 'dashboard', label: 'Painel', href: '/dashboard' },
+  // A ordem de exibicao e' calculada em ordenarMenu(): Painel fixo no topo,
+  // os demais em ordem alfabetica, cada submenu logo abaixo do seu menu principal.
+  const NAV_ITEMS_ORIGINAL = [
+    { key: 'dashboard', label: 'Painel', href: '/dashboard', fixoNoTopo: true },
     { key: 'clientes', label: 'Clientes', href: '/clientes' },
     { key: 'mapa-clientes', label: 'Mapa de Clientes', href: '/mapa-clientes', submenu: true, pai: 'clientes' },
     { key: 'colaboradores', label: 'Colaboradores', href: '/colaboradores' },
@@ -57,6 +59,26 @@ const Shell = (() => {
     // pedidos de proposta (manual hoje, WhatsApp no futuro); mesmo modulo "propostas"
     { key: 'solicitacoes-proposta', label: 'Solicitações de Proposta', href: '/solicitacoes-proposta', moduloPermissao: 'propostas', ocultoPorPadrao: true, submenu: true, pai: 'gerencia' },
   ];
+
+  function ordenarMenu(itens) {
+    const porNome = (a, b) => a.label.localeCompare(b.label, 'pt-BR', { sensitivity: 'base' });
+    const fixos = itens.filter((item) => item.fixoNoTopo);
+    const principais = itens.filter((item) => !item.fixoNoTopo && !item.pai).sort(porNome);
+    const resultado = [...fixos];
+    principais.forEach((principal) => {
+      resultado.push(principal);
+      itens.filter((item) => item.pai === principal.key).sort(porNome).forEach((filho) => resultado.push(filho));
+    });
+    // subitem cujo menu principal nao existe na lista: nao some, vai para o fim
+    itens.forEach((item) => { if (!resultado.includes(item)) resultado.push(item); });
+    return resultado;
+  }
+
+  const NAV_ITEMS = ordenarMenu(NAV_ITEMS_ORIGINAL);
+
+  function classesNavItem(item, paginaAtiva) {
+    return `nav-item${item.submenu ? ' nav-subitem' : ''}${item.fixoNoTopo ? ' nav-item-destaque' : ''}${item.key === paginaAtiva ? ' active' : ''}`;
+  }
 
   let paginaAtivaMenu = null;
   // menus principais com o submenu aberto; todos comecam recolhidos, exceto o da pagina atual
@@ -190,26 +212,22 @@ const Shell = (() => {
           const temAcesso = !!permissoes[item.moduloPermissao];
 
           if (temAcesso && !link) {
-            // usuario tem permissao (override liberado) mas o item estava escondido - adiciona no final do menu, dentro do <nav> correto
-            const classes = `nav-item${item.submenu ? ' nav-subitem' : ''}${item.key === paginaAtivaMenu ? ' active' : ''}`;
+            // usuario tem permissao (override liberado) mas o item estava escondido - adiciona na posicao certa da ordem do menu
             const novoLinkHtml = `
-              <a class="${classes}" href="${item.href}">
+              <a class="${classesNavItem(item, paginaAtivaMenu)}" href="${item.href}">
                 ${icone(item.key)}
                 <span>${item.label}</span>
               </a>
             `;
-            if (item.pai) {
-              // subitem entra logo abaixo do menu principal (ou de outro subitem dele), se ele existir
-              const irmaos = NAV_ITEMS.filter((outro) => outro.key === item.pai || outro.pai === item.pai)
-                .map((outro) => document.querySelector(`.nav-item[href="${outro.href}"]`))
-                .filter(Boolean);
-              const ancora = irmaos[irmaos.length - 1];
-              if (ancora) {
-                ancora.insertAdjacentHTML('afterend', novoLinkHtml);
-                return;
-              }
+            // entra antes do proximo item (na ordem do menu) que ja esta na tela
+            const proximo = NAV_ITEMS.slice(NAV_ITEMS.indexOf(item) + 1)
+              .map((outro) => document.querySelector(`.nav-item[href="${outro.href}"]`))
+              .find(Boolean);
+            if (proximo) {
+              proximo.insertAdjacentHTML('beforebegin', novoLinkHtml);
+            } else {
+              document.querySelector('.sidebar-nav').insertAdjacentHTML('beforeend', novoLinkHtml);
             }
-            document.querySelector('.sidebar-nav').insertAdjacentHTML('beforeend', novoLinkHtml);
           } else if (!temAcesso && link) {
             // usuario nao tem permissao (override bloqueado) mesmo sendo do escritorio - remove
             link.remove();
@@ -277,7 +295,7 @@ const Shell = (() => {
 
     const linksHtml = itensVisiveis
       .map((item) => `
-        <a class="nav-item${item.submenu ? ' nav-subitem' : ''}${item.key === paginaAtiva ? ' active' : ''}" href="${item.href}">
+        <a class="${classesNavItem(item, paginaAtiva)}" href="${item.href}">
           ${icone(item.key)}
           <span>${item.label}</span>
         </a>

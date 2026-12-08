@@ -3540,6 +3540,37 @@ button {
   height: 15px;
 }
 
+/* Painel: fixo no topo do menu (os demais seguem em ordem alfabetica), com leve destaque */
+.nav-item.nav-item-destaque {
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 6px;
+  position: relative;
+}
+
+.nav-item.nav-item-destaque svg,
+.nav-item.nav-item-destaque.active {
+  color: var(--accent);
+}
+
+.nav-item.nav-item-destaque::after {
+  content: '';
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: -4px;
+  border-bottom: 1px solid var(--border);
+}
+
+@media (max-width: 780px) {
+  .nav-item.nav-item-destaque {
+    margin-bottom: 0;
+  }
+  .nav-item.nav-item-destaque::after {
+    display: none;
+  }
+}
+
 .nav-item.nav-subitem-recolhido {
   display: none;
 }
