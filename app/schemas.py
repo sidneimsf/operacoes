@@ -1,4 +1,8 @@
-from pydantic import BaseModel
+import re
+from datetime import date
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, field_validator
 
 
 class LoginRequest(BaseModel):
@@ -531,3 +535,87 @@ class PropostaTabelaPrecoEntrada(BaseModel):
     horas_por_dia: float | None = None
     valor: float
     observacao: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Solicitacoes de proposta - o mesmo modelo serve para criar (POST) e
+# atualizar (PATCH: so os campos enviados mudam). Pensado tambem para o
+# agente de IA do WhatsApp, que vai preenchendo aos poucos.
+# ---------------------------------------------------------------------------
+
+_DIAS_VALIDOS = ("seg", "ter", "qua", "qui", "sex", "sab", "dom")
+_RE_HORARIO = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+_RE_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class SolicitacaoPropostaEntrada(BaseModel):
+    origem: Literal["manual", "whatsapp", "site"] = "manual"
+    cliente_nome: str | None = Field(default=None, max_length=150)
+    cliente_empresa: str | None = Field(default=None, max_length=200)
+    cliente_cnpj: str | None = Field(default=None, max_length=20)
+    cliente_telefone: str | None = Field(default=None, max_length=30)
+    cliente_email: str | None = Field(default=None, max_length=150)
+    tipo_servico: str | None = Field(default=None, max_length=30)  # chave de TIPOS_SERVICO_COMERCIAL
+    endereco_local: str | None = Field(default=None, max_length=300)
+    cidade: str | None = Field(default=None, max_length=100)
+    tipo_contrato: Literal["continuo", "pontual"] | None = None
+    dias_semana: list[str] | None = None
+    turno: Literal["manha", "tarde", "noite", "integral", "personalizado"] | None = None
+    horario_inicio: str | None = None  # HH:MM
+    horario_fim: str | None = None  # HH:MM
+    quantidade_pessoas: int | None = Field(default=None, ge=1, le=500)
+    descricao_atividades: str | None = Field(default=None, max_length=5000)
+    data_inicio_desejada: date | None = None
+    observacoes: str | None = Field(default=None, max_length=5000)
+    historico_conversa: Any | None = None  # lista de mensagens ou objeto livre (JSON)
+    # aprovado/recusado/enviado nao entram por aqui (rotas proprias)
+    status: Literal["novo", "em_preenchimento", "aguardando_validacao"] | None = None
+
+    @field_validator(
+        "cliente_nome", "cliente_empresa", "cliente_cnpj", "cliente_telefone", "cliente_email",
+        "tipo_servico", "endereco_local", "cidade", "horario_inicio", "horario_fim",
+        "descricao_atividades", "observacoes",
+        mode="before",
+    )
+    @classmethod
+    def texto_vazio_vira_nulo(cls, valor):
+        if isinstance(valor, str):
+            valor = valor.strip()
+            return valor or None
+        return valor
+
+    @field_validator("cliente_email")
+    @classmethod
+    def validar_email(cls, valor):
+        if valor is not None and not _RE_EMAIL.match(valor):
+            raise ValueError("E-mail inválido")
+        return valor.lower() if valor else valor
+
+    @field_validator("cliente_cnpj")
+    @classmethod
+    def validar_cnpj(cls, valor):
+        if valor is not None and len(re.sub(r"\D", "", valor)) != 14:
+            raise ValueError("O CNPJ precisa ter 14 dígitos")
+        return valor
+
+    @field_validator("horario_inicio", "horario_fim")
+    @classmethod
+    def validar_horario(cls, valor):
+        if valor is not None and not _RE_HORARIO.match(valor):
+            raise ValueError("Horário inválido: use HH:MM (ex: 08:00)")
+        return valor
+
+    @field_validator("dias_semana")
+    @classmethod
+    def validar_dias(cls, valor):
+        if valor is None:
+            return valor
+        dias = [str(d).strip().lower() for d in valor]
+        invalidos = [d for d in dias if d not in _DIAS_VALIDOS]
+        if invalidos:
+            raise ValueError(f"Dia da semana inválido: {', '.join(invalidos)} (use seg, ter, qua, qui, sex, sab, dom)")
+        return [d for d in _DIAS_VALIDOS if d in dias]
+
+
+class SolicitacaoPropostaRecusa(BaseModel):
+    motivo: str = Field(max_length=2000)

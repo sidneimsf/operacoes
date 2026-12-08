@@ -1076,3 +1076,56 @@ class PropostaTabelaPreco(Base):
 
     def __repr__(self) -> str:
         return f"<PropostaTabelaPreco {self.funcao} {self.modo_calculo} {self.vezes_por_semana}x R${self.valor}>"
+
+
+class SolicitacaoProposta(Base):
+    """
+    Pedido de proposta de um cliente/prospect (menu Gerencia > Solicitacoes
+    de Proposta). Hoje preenchido a mao; no futuro gravado pelo agente de IA
+    do WhatsApp (origem "whatsapp", conversa em historico_conversa). A
+    gerencia confere, aprova/recusa e gera a PropostaComercial a partir
+    daqui. Listas de status/turno/etc. em solicitacoes_proposta.py.
+    """
+    __tablename__ = "solicitacoes_proposta"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora_utc)
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora_utc)
+    origem: Mapped[str] = mapped_column(String(20), nullable=False, default="manual")  # manual | whatsapp | site
+
+    cliente_nome: Mapped[str | None] = mapped_column(String(150), nullable=True)  # pessoa de contato
+    cliente_empresa: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    cliente_cnpj: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    cliente_telefone: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    cliente_email: Mapped[str | None] = mapped_column(String(150), nullable=True)
+
+    tipo_servico: Mapped[str | None] = mapped_column(String(30), nullable=True)  # chaves de TIPOS_SERVICO_COMERCIAL
+    endereco_local: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    cidade: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    tipo_contrato: Mapped[str | None] = mapped_column(String(20), nullable=True)  # continuo | pontual
+    dias_semana: Mapped[list] = mapped_column(JSON, nullable=False, default=list)  # ["seg", "qua", ...]
+    turno: Mapped[str | None] = mapped_column(String(20), nullable=True)  # manha | tarde | noite | integral | personalizado
+    horario_inicio: Mapped[str | None] = mapped_column(String(5), nullable=True)  # HH:MM
+    horario_fim: Mapped[str | None] = mapped_column(String(5), nullable=True)  # HH:MM
+    quantidade_pessoas: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    descricao_atividades: Mapped[str | None] = mapped_column(Text, nullable=True)
+    data_inicio_desejada: Mapped[date | None] = mapped_column(Date, nullable=True)
+    observacoes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    historico_conversa: Mapped[list | dict | None] = mapped_column(JSON, nullable=True)  # conversa da IA (futuro)
+
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="novo")
+    validado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    validado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    motivo_recusa: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # SET NULL: excluir a proposta (tela de Proposta Comercial) so desfaz o vinculo
+    proposta_id: Mapped[int | None] = mapped_column(
+        ForeignKey("propostas_comerciais.id", ondelete="SET NULL"), nullable=True
+    )
+    criado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+
+    validado_por: Mapped["Usuario | None"] = relationship(foreign_keys=[validado_por_id])
+    criado_por: Mapped["Usuario | None"] = relationship(foreign_keys=[criado_por_id])
+    proposta: Mapped["PropostaComercial | None"] = relationship()
+
+    def __repr__(self) -> str:
+        return f"<SolicitacaoProposta {self.id} {self.cliente_empresa or self.cliente_nome} {self.status}>"

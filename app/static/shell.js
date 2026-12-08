@@ -25,6 +25,7 @@ const Shell = (() => {
     'retorno-documentos': '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v5h5"/><path d="m9 14 2 2 4-4"/>',
     gerencia: '<path d="M4 4h16v16H4z"/><path d="M4 9h16M9 9v11M13 13h4M13 17h4"/>',
     'proposta-comercial': '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>',
+    'solicitacoes-proposta': '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8M8 13h5"/>',
     empresas: '<path d="M3 21h18M6 21V5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v16M9 8h1M13 8h1M9 12h1M13 12h1M9 16h1M13 16h1M14 21v-6h4a1 1 0 0 1 1 1v5"/>',
   };
 
@@ -53,6 +54,8 @@ const Shell = (() => {
     { key: 'gerencia', label: 'Gerência', href: '/gerencia', moduloPermissao: 'gerencia', ocultoPorPadrao: true },
     // submenu da Gerencia; modulo "propostas" - por padrao so administradores (liberavel em Permissoes)
     { key: 'proposta-comercial', label: 'Proposta Comercial', href: '/proposta-comercial', moduloPermissao: 'propostas', ocultoPorPadrao: true, submenu: true, pai: 'gerencia' },
+    // pedidos de proposta (manual hoje, WhatsApp no futuro); mesmo modulo "propostas"
+    { key: 'solicitacoes-proposta', label: 'Solicitações de Proposta', href: '/solicitacoes-proposta', moduloPermissao: 'propostas', ocultoPorPadrao: true, submenu: true, pai: 'gerencia' },
   ];
 
   let paginaAtivaMenu = null;

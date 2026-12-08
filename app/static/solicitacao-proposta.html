@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Solicitação de Proposta · operações</title>
+<link rel="icon" type="image/x-icon" href="/static/favicon.ico">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="manifest" href="/static/manifest.json">
+<meta name="theme-color" content="#17354f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Operações">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<div class="app-shell" id="app-shell">
+  <div class="main-area">
+    <div class="topbar" id="topbar">
+      <h1 id="topbar-title"></h1>
+    </div>
+    <div class="content">
+      <div id="sol-carregando" class="loading-state">Carregando...</div>
+
+      <form id="sol-form" hidden novalidate>
+        <div class="avisos-header">
+          <div>
+            <span class="section-title" style="margin: 0;" id="sol-titulo">Nova solicitação</span>
+            <span class="prop-numero" id="sol-subtitulo"></span>
+          </div>
+          <a class="btn-ghost" href="/solicitacoes-proposta">← Voltar para a lista</a>
+        </div>
+
+        <div class="prop-editor-grade">
+          <div class="prop-editor-principal">
+
+            <section class="dash-card prop-secao">
+              <h3>1. Cliente</h3>
+              <div class="prop-campos prop-campos-3">
+                <div class="field">
+                  <label for="sf-cliente-nome">Nome do contato</label>
+                  <input type="text" id="sf-cliente-nome" maxlength="150" placeholder="Ex: Bruna Souza">
+                </div>
+                <div class="field">
+                  <label for="sf-cliente-empresa">Empresa / condomínio</label>
+                  <input type="text" id="sf-cliente-empresa" maxlength="200" placeholder="Ex: Condomínio Jardim">
+                </div>
+                <div class="field">
+                  <label for="sf-cliente-cnpj">CNPJ (opcional)</label>
+                  <input type="text" id="sf-cliente-cnpj" maxlength="20" placeholder="00.000.000/0000-00">
+                </div>
+                <div class="field">
+                  <label for="sf-cliente-telefone">Telefone / WhatsApp</label>
+                  <input type="tel" id="sf-cliente-telefone" maxlength="30" placeholder="(48) 99999-9999">
+                </div>
+                <div class="field">
+                  <label for="sf-cliente-email">E-mail</label>
+                  <input type="email" id="sf-cliente-email" maxlength="150">
+                </div>
+                <div class="field">
+                  <label for="sf-origem">Origem</label>
+                  <select id="sf-origem"></select>
+                </div>
+              </div>
+            </section>
+
+            <section class="dash-card prop-secao">
+              <h3>2. Serviço</h3>
+              <div class="prop-campos prop-campos-3">
+                <div class="field">
+                  <label for="sf-tipo-servico">Tipo de serviço</label>
+                  <select id="sf-tipo-servico"></select>
+                </div>
+                <div class="field">
+                  <label for="sf-tipo-contrato">Tipo de contrato</label>
+                  <select id="sf-tipo-contrato"></select>
+                </div>
+                <div class="field">
+                  <label for="sf-quantidade">Quantidade de pessoas</label>
+                  <input type="number" id="sf-quantidade" min="1" max="500">
+                </div>
+                <div class="field prop-campo-largo">
+                  <label for="sf-endereco">Endereço do local</label>
+                  <input type="text" id="sf-endereco" maxlength="300">
+                </div>
+                <div class="field">
+                  <label for="sf-cidade">Cidade</label>
+                  <input type="text" id="sf-cidade" maxlength="100">
+                </div>
+              </div>
+              <div class="field">
+                <label>Dias da semana</label>
+                <div class="prop-dias" id="sf-dias"></div>
+                <div class="prop-atalhos">
+                  <button type="button" class="prop-atalho" data-atalho="seg,ter,qua,qui,sex">Seg a sex</button>
+                  <button type="button" class="prop-atalho" data-atalho="seg,ter,qua,qui,sex,sab">Seg a sáb</button>
+                  <button type="button" class="prop-atalho" data-atalho="seg,ter,qua,qui,sex,sab,dom">Todos</button>
+                  <button type="button" class="prop-atalho" data-atalho="">Limpar</button>
+                </div>
+              </div>
+              <div class="prop-campos prop-campos-4">
+                <div class="field">
+                  <label for="sf-turno">Turno</label>
+                  <select id="sf-turno"></select>
+                </div>
+                <div class="field">
+                  <label for="sf-horario-inicio">Horário de início</label>
+                  <input type="time" id="sf-horario-inicio">
+                </div>
+                <div class="field">
+                  <label for="sf-horario-fim">Horário de fim</label>
+                  <input type="time" id="sf-horario-fim">
+                </div>
+                <div class="field">
+                  <label for="sf-data-inicio">Início desejado</label>
+                  <input type="date" id="sf-data-inicio">
+                </div>
+              </div>
+            </section>
+
+            <section class="dash-card prop-secao">
+              <h3>3. Detalhes</h3>
+              <div class="field">
+                <label for="sf-descricao">Descrição das atividades</label>
+                <textarea id="sf-descricao" rows="4" maxlength="5000" placeholder="O que o cliente precisa que seja feito"></textarea>
+              </div>
+              <div class="field">
+                <label for="sf-observacoes">Observações</label>
+                <textarea id="sf-observacoes" rows="3" maxlength="5000"></textarea>
+              </div>
+            </section>
+
+            <section class="dash-card prop-secao" id="sf-secao-historico" hidden>
+              <h3>Conversa com o cliente</h3>
+              <div class="sol-historico" id="sf-historico"></div>
+            </section>
+          </div>
+
+          <aside class="prop-editor-lateral">
+            <div class="dash-card prop-resumo">
+              <div class="prop-resumo-rotulo">Situação</div>
+              <div class="sol-status-grande" id="sol-status-atual"></div>
+              <div class="sol-validacao" id="sol-validacao"></div>
+              <div class="field">
+                <label for="sf-status">Mudar situação</label>
+                <select id="sf-status"></select>
+              </div>
+              <div class="sol-faltando" id="sol-faltando"></div>
+              <div class="error-message" id="sol-erro"></div>
+              <div class="sol-avisos" id="sol-avisos"></div>
+              <button type="submit" class="btn-primary" id="sol-btn-salvar">Salvar</button>
+
+              <div class="sol-acoes" id="sol-acoes" hidden>
+                <button type="button" class="btn-ghost prop-btn-largo" id="sol-btn-gerar">Gerar proposta</button>
+                <a class="btn-ghost prop-btn-largo sol-btn-link" id="sol-link-proposta" hidden>Abrir proposta</a>
+                <div class="sol-gerencia" id="sol-gerencia" hidden>
+                  <button type="button" class="btn-primary sol-btn-aprovar" id="sol-btn-aprovar">Aprovar</button>
+                  <button type="button" class="btn-ghost prop-btn-largo prop-btn-perigo" id="sol-btn-recusar">Recusar</button>
+                </div>
+                <button type="button" class="btn-ghost prop-btn-largo" id="sol-btn-enviar" disabled
+                        title="Disponível quando a integração com o WhatsApp estiver pronta">Enviar ao cliente (em breve)</button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="sol-modal-recusa" hidden>
+  <div class="modal">
+    <div class="modal-header">
+      <h3>Recusar solicitação</h3>
+      <button type="button" class="modal-close" data-fechar="sol-modal-recusa" aria-label="Fechar">&times;</button>
+    </div>
+    <form id="sol-recusa-form">
+      <div class="error-message" id="sol-recusa-erro"></div>
+      <div class="field">
+        <label for="sol-recusa-motivo">Motivo da recusa *</label>
+        <textarea id="sol-recusa-motivo" rows="4" maxlength="2000" required placeholder="Ex: fora da área de atendimento"></textarea>
+      </div>
+      <button type="submit" class="btn-primary">Recusar</button>
+    </form>
+  </div>
+</div>
+
+<script src="/static/shell.js"></script>
+<script src="/static/solicitacao-proposta.js"></script>
+</body>
+</html>

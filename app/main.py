@@ -79,6 +79,7 @@ from models import (
     PropostaItem,
     PropostaTabelaPreco,
     RetornoDocumento,
+    SolicitacaoProposta,
     Usuario,
     UsuarioPermissao,
     Veiculo,
@@ -107,6 +108,16 @@ from propostas import (
     vezes_efetivas,
 )
 from resumo_dia import hoje_brasilia, montar_resumo_dia
+from solicitacoes_proposta import (
+    ORIGENS_SOLICITACAO,
+    STATUS_EDITAVEIS,
+    STATUS_SOLICITACAO,
+    TIPOS_CONTRATO,
+    TURNOS,
+    campos_faltando,
+    montar_dados_proposta,
+    so_digitos,
+)
 from resumo_dia_pdf import gerar_resumo_dia_pdf
 import movimentacao
 import retorno_documentos
@@ -160,6 +171,8 @@ from schemas import (
     PropostaTabelaPrecoEntrada,
     RetornoDocumentoMarcar,
     RetornoDocumentoMarcarTodos,
+    SolicitacaoPropostaEntrada,
+    SolicitacaoPropostaRecusa,
     TokenResponse,
     UsuarioAcessoUpdate,
     UsuarioCreate,
@@ -882,6 +895,16 @@ def pagina_gerencia():
 @app.get("/proposta-comercial", include_in_schema=False)
 def pagina_proposta_comercial():
     return FileResponse("static/proposta-comercial.html")
+
+
+@app.get("/solicitacoes-proposta", include_in_schema=False)
+def pagina_solicitacoes_proposta():
+    return FileResponse("static/solicitacoes-proposta.html")
+
+
+@app.get("/solicitacao-proposta", include_in_schema=False)
+def pagina_solicitacao_proposta():
+    return FileResponse("static/solicitacao-proposta.html")
 
 
 @app.get("/retorno-documentos", include_in_schema=False)
@@ -9359,3 +9382,321 @@ def pdf_proposta(
         media_type="application/pdf",
         headers={"Content-Disposition": f'inline; filename="{nome_arquivo}"'},
     )
+
+
+# ---------------------------------------------------------------------------
+# Solicitacoes de proposta (menu Gerencia > Solicitacoes de Proposta)
+# Pedido do cliente antes da proposta: hoje preenchido a mao, no futuro
+# gravado pelo agente de IA do WhatsApp via POST/PATCH abaixo. A gerencia
+# confere, aprova/recusa e gera a PropostaComercial (reaproveita
+# _aplicar_dados_proposta, sem mudar a tela de propostas). Regras em
+# solicitacoes_proposta.py.
+# Acesso: ver/editar/gerar = modulo "propostas"; aprovar/recusar = gerencia.
+# ---------------------------------------------------------------------------
+
+# subtitulo da capa da proposta para cada tipo de servico (o padrao do modelo para limpeza)
+SUBTITULO_PROPOSTA_POR_SERVICO = {
+    **{t["chave"]: t["label"] for t in TIPOS_SERVICO_COMERCIAL},
+    "limpeza": "Limpeza e conservação",
+    "outros": "Prestação de serviços",
+}
+
+
+def serializar_solicitacao_proposta(s: SolicitacaoProposta, completo: bool = True) -> dict:
+    dados = {
+        "id": s.id,
+        "criado_em": s.criado_em.isoformat() if s.criado_em else None,
+        "atualizado_em": s.atualizado_em.isoformat() if s.atualizado_em else None,
+        "origem": s.origem,
+        "origem_label": _label_por_chave(ORIGENS_SOLICITACAO, s.origem),
+        "cliente_nome": s.cliente_nome,
+        "cliente_empresa": s.cliente_empresa,
+        "cliente_cnpj": s.cliente_cnpj,
+        "cliente_telefone": s.cliente_telefone,
+        "cliente_email": s.cliente_email,
+        "tipo_servico": s.tipo_servico,
+        "tipo_servico_label": _label_por_chave(TIPOS_SERVICO_COMERCIAL, s.tipo_servico),
+        "endereco_local": s.endereco_local,
+        "cidade": s.cidade,
+        "tipo_contrato": s.tipo_contrato,
+        "dias_semana": s.dias_semana or [],
+        "turno": s.turno,
+        "horario_inicio": s.horario_inicio,
+        "horario_fim": s.horario_fim,
+        "quantidade_pessoas": s.quantidade_pessoas,
+        "data_inicio_desejada": s.data_inicio_desejada.isoformat() if s.data_inicio_desejada else None,
+        "status": s.status,
+        "status_label": _label_por_chave(STATUS_SOLICITACAO, s.status),
+        "validado_por": s.validado_por.nome if s.validado_por else None,
+        "validado_em": s.validado_em.isoformat() if s.validado_em else None,
+        "motivo_recusa": s.motivo_recusa,
+        "proposta_id": s.proposta_id,
+        "proposta_numero": s.proposta.numero if s.proposta else None,
+        "criado_por": s.criado_por.nome if s.criado_por else None,
+        "campos_faltando": campos_faltando(s),
+    }
+    if completo:
+        dados["descricao_atividades"] = s.descricao_atividades
+        dados["observacoes"] = s.observacoes
+        dados["historico_conversa"] = s.historico_conversa
+    return dados
+
+
+def _solicitacao_proposta_ou_404(db: Session, solicitacao_id: int) -> SolicitacaoProposta:
+    solicitacao = db.get(SolicitacaoProposta, solicitacao_id)
+    if solicitacao is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Solicitação de proposta não encontrada")
+    return solicitacao
+
+
+def _aplicar_dados_solicitacao(solicitacao: SolicitacaoProposta, dados: SolicitacaoPropostaEntrada, campos: set[str]) -> None:
+    """Grava so os campos enviados (no POST, todos). Valida o que o Pydantic nao cobre."""
+    valores = dados.model_dump(include=campos)
+    if valores.get("tipo_servico") is not None and valores["tipo_servico"] not in CHAVES_TIPO_SERVICO_COMERCIAL:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Tipo de serviço inválido")
+
+    novo_status = valores.pop("status", None)
+    for campo, valor in valores.items():
+        if campo == "dias_semana":
+            valor = valor or []
+        setattr(solicitacao, campo, valor)
+
+    if not (solicitacao.cliente_nome or solicitacao.cliente_empresa or solicitacao.cliente_telefone):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Informe pelo menos o nome, a empresa ou o telefone do cliente",
+        )
+
+    if novo_status is not None and novo_status != solicitacao.status:
+        if novo_status == "aguardando_validacao":
+            faltando = campos_faltando(solicitacao)
+            if faltando:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Para mandar para validação, preencha: " + ", ".join(faltando),
+                )
+        if solicitacao.status not in STATUS_EDITAVEIS:
+            # reabrindo uma solicitacao aprovada/recusada: a validacao anterior deixa de valer
+            solicitacao.validado_por_id = None
+            solicitacao.validado_em = None
+            solicitacao.motivo_recusa = None
+        solicitacao.status = novo_status
+    solicitacao.atualizado_em = datetime.now(timezone.utc)
+
+
+@app.get("/solicitacoes-proposta-dados/config")
+def config_solicitacoes_proposta(
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    """Listas que as telas usam e o que o usuario logado pode fazer."""
+    return {
+        "status": STATUS_SOLICITACAO,
+        "origens": ORIGENS_SOLICITACAO,
+        "tipos_servico": TIPOS_SERVICO_COMERCIAL,
+        "tipos_contrato": TIPOS_CONTRATO,
+        "turnos": TURNOS,
+        "dias_semana": DIAS_SEMANA,
+        "status_editaveis": sorted(STATUS_EDITAVEIS),
+        "pode_validar": eh_gerencia(usuario),
+    }
+
+
+@app.get("/solicitacoes-proposta-dados")
+def listar_solicitacoes_proposta(
+    status_filtro: str | None = None,
+    data_de: date | None = None,
+    data_ate: date | None = None,
+    busca: str | None = None,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    query = db.query(SolicitacaoProposta)
+    # o periodo e pela data de criacao no horario de Brasilia
+    fuso_brasilia = timezone(timedelta(hours=-3))
+    if data_de:
+        query = query.filter(SolicitacaoProposta.criado_em >= datetime.combine(data_de, datetime.min.time(), fuso_brasilia))
+    if data_ate:
+        query = query.filter(
+            SolicitacaoProposta.criado_em < datetime.combine(data_ate + timedelta(days=1), datetime.min.time(), fuso_brasilia)
+        )
+    if busca and busca.strip():
+        termo = f"%{busca.strip()}%"
+        query = query.filter(
+            SolicitacaoProposta.cliente_nome.ilike(termo)
+            | SolicitacaoProposta.cliente_empresa.ilike(termo)
+            | SolicitacaoProposta.cidade.ilike(termo)
+            | SolicitacaoProposta.cliente_telefone.ilike(termo)
+        )
+    todas = query.order_by(SolicitacaoProposta.criado_em.desc(), SolicitacaoProposta.id.desc()).all()
+    # os totais por status ignoram o filtro de status (para os cartoes do topo)
+    totais = {s["chave"]: 0 for s in STATUS_SOLICITACAO}
+    for s in todas:
+        totais[s.status] = totais.get(s.status, 0) + 1
+    if status_filtro:
+        todas = [s for s in todas if s.status == status_filtro]
+    return {
+        "solicitacoes": [serializar_solicitacao_proposta(s, completo=False) for s in todas],
+        "totais_por_status": totais,
+    }
+
+
+@app.post("/solicitacoes-proposta-dados", status_code=status.HTTP_201_CREATED)
+def criar_solicitacao_proposta(
+    dados: SolicitacaoPropostaEntrada,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    """Cria uma solicitacao (tela "Nova solicitacao" ou, no futuro, o agente de IA).
+    Status aceitos: novo (padrao), em_preenchimento ou aguardando_validacao."""
+    solicitacao = SolicitacaoProposta(status="novo", criado_por_id=usuario.id, dias_semana=[])
+    campos = set(SolicitacaoPropostaEntrada.model_fields) - {"status"}
+    if dados.status is not None:
+        campos.add("status")
+    _aplicar_dados_solicitacao(solicitacao, dados, campos)
+    db.add(solicitacao)
+    db.commit()
+    db.refresh(solicitacao)
+    return serializar_solicitacao_proposta(solicitacao)
+
+
+@app.get("/solicitacoes-proposta-dados/{solicitacao_id}")
+def detalhe_solicitacao_proposta(
+    solicitacao_id: int,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    return serializar_solicitacao_proposta(_solicitacao_proposta_ou_404(db, solicitacao_id))
+
+
+@app.patch("/solicitacoes-proposta-dados/{solicitacao_id}")
+def editar_solicitacao_proposta(
+    solicitacao_id: int,
+    dados: SolicitacaoPropostaEntrada,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    """Atualiza so os campos enviados. Aprovar/recusar tem rota propria (gerencia);
+    "enviado" fica para a etapa do WhatsApp."""
+    solicitacao = _solicitacao_proposta_ou_404(db, solicitacao_id)
+    if solicitacao.status == "enviado":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Esta solicitação já foi enviada ao cliente e não pode mais ser alterada",
+        )
+    _aplicar_dados_solicitacao(solicitacao, dados, dados.model_fields_set)
+    db.commit()
+    db.refresh(solicitacao)
+    return serializar_solicitacao_proposta(solicitacao)
+
+
+@app.post("/solicitacoes-proposta-dados/{solicitacao_id}/aprovar")
+def aprovar_solicitacao_proposta(
+    solicitacao_id: int,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_gerencia),
+):
+    solicitacao = _solicitacao_proposta_ou_404(db, solicitacao_id)
+    if solicitacao.status in ("aprovado", "enviado"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Esta solicitação já foi aprovada")
+    faltando = campos_faltando(solicitacao)
+    if faltando:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Antes de aprovar, preencha: " + ", ".join(faltando),
+        )
+    agora = datetime.now(timezone.utc)
+    solicitacao.status = "aprovado"
+    solicitacao.validado_por_id = usuario.id
+    solicitacao.validado_em = agora
+    solicitacao.motivo_recusa = None
+    solicitacao.atualizado_em = agora
+    db.commit()
+    db.refresh(solicitacao)
+    return serializar_solicitacao_proposta(solicitacao)
+
+
+@app.post("/solicitacoes-proposta-dados/{solicitacao_id}/recusar")
+def recusar_solicitacao_proposta(
+    solicitacao_id: int,
+    dados: SolicitacaoPropostaRecusa,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_gerencia),
+):
+    solicitacao = _solicitacao_proposta_ou_404(db, solicitacao_id)
+    motivo = (dados.motivo or "").strip()
+    if not motivo:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Informe o motivo da recusa")
+    if solicitacao.status == "recusado":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Esta solicitação já foi recusada")
+    if solicitacao.status == "enviado":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Esta solicitação já foi enviada ao cliente")
+    agora = datetime.now(timezone.utc)
+    solicitacao.status = "recusado"
+    solicitacao.validado_por_id = usuario.id
+    solicitacao.validado_em = agora
+    solicitacao.motivo_recusa = motivo
+    solicitacao.atualizado_em = agora
+    db.commit()
+    db.refresh(solicitacao)
+    return serializar_solicitacao_proposta(solicitacao)
+
+
+@app.post("/solicitacoes-proposta-dados/{solicitacao_id}/gerar-proposta", status_code=status.HTTP_201_CREATED)
+def gerar_proposta_da_solicitacao(
+    solicitacao_id: int,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    """Cria uma Proposta Comercial em rascunho com os dados da solicitacao
+    (mesma gravacao da tela de propostas) e guarda o vinculo. Os valores
+    vem da tabela de precos; o que nao tem preco fica para a gerencia
+    completar na proposta."""
+    solicitacao = _solicitacao_proposta_ou_404(db, solicitacao_id)
+    if solicitacao.status == "recusado":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Esta solicitação foi recusada")
+    if solicitacao.proposta is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Esta solicitação já gerou a proposta {solicitacao.proposta.numero}",
+        )
+
+    cliente_id = None
+    cnpj = so_digitos(solicitacao.cliente_cnpj)
+    if cnpj:
+        cliente = next(
+            (c for c in db.query(Cliente).filter(Cliente.cnpj.isnot(None)).order_by(Cliente.id) if so_digitos(c.cnpj) == cnpj),
+            None,
+        )
+        cliente_id = cliente.id if cliente else None
+
+    padroes = config_propostas(db=db, usuario=usuario)["padroes"]
+    try:
+        dados, avisos = montar_dados_proposta(
+            solicitacao,
+            labels_servico=SUBTITULO_PROPOSTA_POR_SERVICO,
+            labels_turno={t["chave"]: t["label"] for t in TURNOS},
+            tabela_precos=db.query(PropostaTabelaPreco).all(),
+            cliente_id=cliente_id,
+            hoje_iso=hoje_brasilia().isoformat(),
+            padroes=padroes,
+        )
+    except ValueError as erro:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(erro))
+
+    proposta = PropostaComercial(numero=_novo_numero_proposta(db), criado_por_id=usuario.id)
+    _aplicar_dados_proposta(db, proposta, PropostaEntrada(**dados))
+    db.add(proposta)
+    db.flush()
+    solicitacao.proposta_id = proposta.id
+    solicitacao.atualizado_em = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(proposta)
+    db.refresh(solicitacao)
+    if cliente_id:
+        avisos.insert(0, "O CNPJ bate com um cliente já cadastrado: a proposta foi vinculada a ele.")
+    return {
+        "proposta": serializar_proposta(proposta, com_itens=False),
+        "avisos": avisos,
+        "solicitacao": serializar_solicitacao_proposta(solicitacao),
+    }

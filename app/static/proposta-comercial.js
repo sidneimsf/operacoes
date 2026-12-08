@@ -857,6 +857,10 @@ async function iniciar() {
 
   limparFormTabela();
   carregarPropostas();
+
+  // /proposta-comercial?id=N abre direto a proposta (link da tela de Solicitacoes de Proposta)
+  const idNaUrl = Number(new URLSearchParams(window.location.search).get('id'));
+  if (idNaUrl) abrirEditor(idNaUrl).catch(() => mostrarTela('lista'));
 }
 
 iniciar();
