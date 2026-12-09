@@ -1091,7 +1091,7 @@ class SolicitacaoProposta(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora_utc)
     atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora_utc)
-    origem: Mapped[str] = mapped_column(String(20), nullable=False, default="manual")  # manual | whatsapp | site
+    origem: Mapped[str] = mapped_column(String(20), nullable=False, default="manual")  # manual | whatsapp | site | simulador
 
     cliente_nome: Mapped[str | None] = mapped_column(String(150), nullable=True)  # pessoa de contato
     cliente_empresa: Mapped[str | None] = mapped_column(String(200), nullable=True)
@@ -1129,3 +1129,35 @@ class SolicitacaoProposta(Base):
 
     def __repr__(self) -> str:
         return f"<SolicitacaoProposta {self.id} {self.cliente_empresa or self.cliente_nome} {self.status}>"
+
+
+class ConversaAgente(Base):
+    """
+    Conversa do agente de solicitacao de proposta (motor em
+    agente_proposta.py). Canal "simulador" (tela Gerencia > Simulador do
+    agente) hoje; "whatsapp" (Cloud API oficial da Meta) na etapa seguinte,
+    com o mesmo motor. estado = estado do motor (etapa, dados coletados...);
+    os dados sao copiados a cada mensagem para a SolicitacaoProposta ligada.
+    """
+    __tablename__ = "conversas_agente"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora_utc)
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora_utc)
+    canal: Mapped[str] = mapped_column(String(20), nullable=False, default="simulador")  # simulador | whatsapp
+    telefone: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    estado: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    mensagens: Mapped[list] = mapped_column(JSON, nullable=False, default=list)  # [{autor, texto, em}]
+    encerrada: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    cenario: Mapped[str | None] = mapped_column(String(60), nullable=True)  # chave em cenarios_agente.py
+    # SET NULL: apagar a solicitacao nao apaga a conversa
+    solicitacao_id: Mapped[int | None] = mapped_column(
+        ForeignKey("solicitacoes_proposta.id", ondelete="SET NULL"), nullable=True
+    )
+    usuario_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)  # quem rodou o simulador
+
+    solicitacao: Mapped["SolicitacaoProposta | None"] = relationship()
+    usuario: Mapped["Usuario | None"] = relationship()
+
+    def __repr__(self) -> str:
+        return f"<ConversaAgente {self.id} {self.canal} {self.telefone}>"

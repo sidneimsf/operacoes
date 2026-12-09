@@ -38,6 +38,8 @@ app/
   crm_saude.py     # CRM engine: per-client health score (0-100), contract alerts, portfolio insights - shared by /crm-dados/* and alertas_crm.py
   resumo_dia.py    # daily operations digest (CRM tab "Resumo do dia"): crosses the day's records per client, compares with the same weekday of the last 4 weeks; dates are Brasilia (UTC-3)
   resumo_dia_pdf.py # reportlab PDF of that digest
+  agente_proposta.py # conversation engine of the proposal-request agent (rule-based, no DB, channel-agnostic): state + client text -> new state + replies. Used by Gerencia > Simulador do agente now, by the official WhatsApp Cloud API webhook later (never unofficial WhatsApp libs - ban risk)
+  cenarios_agente.py # fixed test conversations for that agent; testar_agente.py runs them all (run after any agent change)
   email_alertas.py # SMTP sending helper shared by the alertas_* jobs
   geocodificacao.py # address -> lat/lng via Nominatim (OpenStreetMap, free, 1 req/s) for the Mapa de Clientes; geocodificar_clientes.py backfills in batch
   static/vendor/leaflet/ # Leaflet 1.9.4 (map library), vendored - no CDN

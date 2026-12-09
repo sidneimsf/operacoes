@@ -14,6 +14,8 @@ ORIGENS_SOLICITACAO = [
     {"chave": "manual", "label": "Manual"},
     {"chave": "whatsapp", "label": "WhatsApp"},
     {"chave": "site", "label": "Site"},
+    # conversa de teste do Simulador do agente (fica fora da lista, salvo filtrando por ela)
+    {"chave": "simulador", "label": "Simulador (teste)"},
 ]
 
 STATUS_SOLICITACAO = [

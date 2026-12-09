@@ -24,10 +24,12 @@ async function carregarSolicitacoes() {
   const params = new URLSearchParams();
   const busca = document.getElementById('sol-busca').value.trim();
   const status = document.getElementById('sol-filtro-status').value;
+  const origem = document.getElementById('sol-filtro-origem').value;
   const de = document.getElementById('sol-data-de').value;
   const ate = document.getElementById('sol-data-ate').value;
   if (busca) params.set('busca', busca);
   if (status) params.set('status_filtro', status);
+  if (origem) params.set('origem', origem);
   if (de) params.set('data_de', de);
   if (ate) params.set('data_ate', ate);
   try {
@@ -107,12 +109,16 @@ async function iniciar() {
   document.getElementById('sol-filtro-status').innerHTML =
     '<option value="">Todas</option>' + config.status.map((s) => `<option value="${s.chave}">${escaparHtml(s.label)}</option>`).join('');
 
+  // sem filtro, a lista esconde as conversas de teste do Simulador do agente
+  document.getElementById('sol-filtro-origem').innerHTML =
+    '<option value="">Todas (sem testes)</option>' + config.origens.map((o) => `<option value="${o.chave}">${escaparHtml(o.label)}</option>`).join('');
+
   let temporizadorBusca = null;
   document.getElementById('sol-busca').addEventListener('input', () => {
     clearTimeout(temporizadorBusca);
     temporizadorBusca = setTimeout(carregarSolicitacoes, 300);
   });
-  ['sol-filtro-status', 'sol-data-de', 'sol-data-ate'].forEach((id) =>
+  ['sol-filtro-status', 'sol-filtro-origem', 'sol-data-de', 'sol-data-ate'].forEach((id) =>
     document.getElementById(id).addEventListener('change', carregarSolicitacoes));
   // clicar num cartao filtra pela situacao (clicar de novo tira o filtro)
   document.getElementById('sol-kpis').addEventListener('click', (evento) => {

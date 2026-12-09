@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Simulador do agente · operações</title>
+<link rel="icon" type="image/x-icon" href="/static/favicon.ico">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="manifest" href="/static/manifest.json">
+<meta name="theme-color" content="#17354f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Operações">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<div class="app-shell" id="app-shell">
+  <div class="main-area">
+    <div class="topbar" id="topbar">
+      <h1 id="topbar-title"></h1>
+    </div>
+    <div class="content">
+      <p class="prop-dica">
+        Faça o papel do cliente e converse com o agente como se fosse pelo WhatsApp. Nada sai do sistema:
+        as solicitações criadas aqui ficam marcadas como <strong>Simulador (teste)</strong> e só aparecem em
+        Solicitações de Proposta filtrando por essa origem. Use só dados fictícios.
+      </p>
+
+      <div id="sim-erro-geral" class="empty-state" hidden></div>
+
+      <div id="sim-tela" hidden>
+        <div class="filter-row">
+          <div class="field">
+            <label for="sim-telefone">Telefone do cliente (fictício)</label>
+            <input type="tel" id="sim-telefone" maxlength="30">
+          </div>
+          <div class="field">
+            <button type="button" class="btn-primary prop-btn-auto" id="sim-btn-nova">+ Nova conversa</button>
+          </div>
+          <div class="field sim-separador">
+            <label for="sim-cenario">Cenário de teste</label>
+            <select id="sim-cenario"></select>
+          </div>
+          <div class="field">
+            <button type="button" class="btn-ghost sim-btn-alto" id="sim-btn-cenario">▶ Rodar cenário</button>
+          </div>
+        </div>
+
+        <div class="sim-grade">
+          <section class="dash-card sim-chat">
+            <div class="sim-chat-topo">
+              <div>
+                <strong id="sim-chat-titulo">Nenhuma conversa aberta</strong>
+                <div class="sim-chat-sub" id="sim-chat-sub">Clique em "+ Nova conversa" ou abra uma da lista.</div>
+              </div>
+            </div>
+            <div class="sim-mensagens" id="sim-mensagens"></div>
+            <div class="error-message" id="sim-erro"></div>
+            <form class="sim-envio" id="sim-form">
+              <textarea id="sim-texto" rows="2" maxlength="4000" placeholder="Escreva como se fosse o cliente... (Enter envia, Shift+Enter quebra linha)" disabled></textarea>
+              <button type="submit" class="btn-primary prop-btn-auto" id="sim-btn-enviar" disabled>Enviar</button>
+            </form>
+          </section>
+
+          <div class="sim-lateral">
+            <section class="dash-card prop-secao">
+              <h3>O que o agente anotou</h3>
+              <div id="sim-dados" class="sim-dados"><div class="sim-vazio">—</div></div>
+              <div id="sim-solicitacao" class="sim-solicitacao"></div>
+            </section>
+
+            <section class="dash-card prop-secao" id="sim-secao-verificacao" hidden>
+              <h3>Verificação do cenário</h3>
+              <div id="sim-verificacao"></div>
+            </section>
+
+            <section class="dash-card prop-secao">
+              <h3>Conversas de teste</h3>
+              <div id="sim-lista" class="sim-lista"><div class="sim-vazio">Carregando...</div></div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/static/shell.js"></script>
+<script src="/static/simulador-agente.js"></script>
+</body>
+</html>

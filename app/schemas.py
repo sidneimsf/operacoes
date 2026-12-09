@@ -549,7 +549,7 @@ _RE_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 class SolicitacaoPropostaEntrada(BaseModel):
-    origem: Literal["manual", "whatsapp", "site"] = "manual"
+    origem: Literal["manual", "whatsapp", "site", "simulador"] = "manual"
     cliente_nome: str | None = Field(default=None, max_length=150)
     cliente_empresa: str | None = Field(default=None, max_length=200)
     cliente_cnpj: str | None = Field(default=None, max_length=20)
@@ -619,3 +619,16 @@ class SolicitacaoPropostaEntrada(BaseModel):
 
 class SolicitacaoPropostaRecusa(BaseModel):
     motivo: str = Field(max_length=2000)
+
+
+# ---------------------------------------------------------------------------
+# Simulador do agente de solicitacao de proposta (Gerencia > Simulador)
+# ---------------------------------------------------------------------------
+
+class ConversaAgenteEntrada(BaseModel):
+    telefone: str | None = Field(default=None, max_length=30)  # telefone ficticio do "cliente"
+    cenario: str | None = Field(default=None, max_length=60)  # chave em cenarios_agente.py
+
+
+class MensagemAgenteEntrada(BaseModel):
+    texto: str = Field(max_length=4000)

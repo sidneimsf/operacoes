@@ -80,6 +80,7 @@ from models import (
     PropostaTabelaPreco,
     RetornoDocumento,
     SolicitacaoProposta,
+    ConversaAgente,
     Usuario,
     UsuarioPermissao,
     Veiculo,
@@ -119,6 +120,9 @@ from solicitacoes_proposta import (
     so_digitos,
 )
 from resumo_dia_pdf import gerar_resumo_dia_pdf
+from agente_proposta import ETAPAS_LABEL, observacoes_do_estado, processar_mensagem
+from cenarios_agente import CENARIOS, CENARIOS_POR_CHAVE, TELEFONE_TESTE, verificar as verificar_cenario
+from pydantic import ValidationError
 import movimentacao
 import retorno_documentos
 import retorno_documentos_relatorio
@@ -172,6 +176,8 @@ from schemas import (
     RetornoDocumentoMarcar,
     RetornoDocumentoMarcarTodos,
     SolicitacaoPropostaEntrada,
+    ConversaAgenteEntrada,
+    MensagemAgenteEntrada,
     SolicitacaoPropostaRecusa,
     TokenResponse,
     UsuarioAcessoUpdate,
@@ -905,6 +911,11 @@ def pagina_solicitacoes_proposta():
 @app.get("/solicitacao-proposta", include_in_schema=False)
 def pagina_solicitacao_proposta():
     return FileResponse("static/solicitacao-proposta.html")
+
+
+@app.get("/simulador-agente", include_in_schema=False)
+def pagina_simulador_agente():
+    return FileResponse("static/simulador-agente.html")
 
 
 @app.get("/retorno-documentos", include_in_schema=False)
@@ -9508,10 +9519,16 @@ def listar_solicitacoes_proposta(
     data_de: date | None = None,
     data_ate: date | None = None,
     busca: str | None = None,
+    origem: str | None = None,
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(exigir_modulo("propostas")),
 ):
     query = db.query(SolicitacaoProposta)
+    # as conversas de teste do Simulador do agente so aparecem filtrando por elas
+    if origem:
+        query = query.filter(SolicitacaoProposta.origem == origem)
+    else:
+        query = query.filter(SolicitacaoProposta.origem != "simulador")
     # o periodo e pela data de criacao no horario de Brasilia
     fuso_brasilia = timezone(timedelta(hours=-3))
     if data_de:
@@ -9700,3 +9717,230 @@ def gerar_proposta_da_solicitacao(
         "avisos": avisos,
         "solicitacao": serializar_solicitacao_proposta(solicitacao),
     }
+
+
+# ---------------------------------------------------------------------------
+# Agente de solicitacao de proposta (etapa 1: Simulador do agente)
+# O motor da conversa (agente_proposta.py) nao sabe de onde vem a mensagem:
+# aqui ele e usado pela tela Gerencia > Simulador do agente (canal
+# "simulador"); na etapa seguinte o webhook da Cloud API oficial do WhatsApp
+# (Meta) chama o mesmo processar_mensagem_da_conversa com canal "whatsapp".
+# Cada mensagem atualiza a SolicitacaoProposta ligada a conversa (origem
+# "simulador", que fica fora da lista de solicitacoes salvo filtrando).
+# Acesso: modulo "propostas", o mesmo das solicitacoes.
+# ---------------------------------------------------------------------------
+
+FUSO_BRASILIA = timezone(timedelta(hours=-3))
+
+
+def serializar_conversa_agente(c: ConversaAgente, completo: bool = True) -> dict:
+    estado = c.estado or {}
+    dados_coletados = estado.get("dados") or {}
+    cenario = CENARIOS_POR_CHAVE.get(c.cenario) if c.cenario else None
+    dados = {
+        "id": c.id,
+        "criado_em": c.criado_em.isoformat() if c.criado_em else None,
+        "atualizado_em": c.atualizado_em.isoformat() if c.atualizado_em else None,
+        "canal": c.canal,
+        "telefone": c.telefone,
+        "encerrada": c.encerrada,
+        "etapa": estado.get("etapa"),
+        "etapa_label": ETAPAS_LABEL.get(estado.get("etapa"), estado.get("etapa")),
+        "cenario": c.cenario,
+        "cenario_nome": cenario["nome"] if cenario else None,
+        "cliente": dados_coletados.get("cliente_empresa") or dados_coletados.get("cliente_nome"),
+        "total_mensagens": len(c.mensagens or []),
+        "solicitacao_id": c.solicitacao_id,
+        "solicitacao_status_label": _label_por_chave(STATUS_SOLICITACAO, c.solicitacao.status) if c.solicitacao else None,
+        "usuario": c.usuario.nome if c.usuario else None,
+        "confirmada": bool(estado.get("confirmada")),
+        "pediu_atendente": bool(estado.get("pediu_atendente")),
+        "cancelada": bool(estado.get("cancelada")),
+    }
+    if completo:
+        dados["mensagens"] = c.mensagens or []
+        dados["dados"] = dados_coletados
+        dados["observacoes"] = observacoes_do_estado(estado)
+        if cenario:
+            dados["cenario_mensagens"] = cenario["mensagens"]
+            dados["verificacao"] = verificar_cenario(cenario, estado)
+    return dados
+
+
+def _conversa_agente_ou_404(db: Session, conversa_id: int) -> ConversaAgente:
+    conversa = db.get(ConversaAgente, conversa_id)
+    if conversa is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversa não encontrada")
+    return conversa
+
+
+def _historico_para_solicitacao(mensagens: list) -> list:
+    """Mensagens da conversa no formato que a tela da solicitacao mostra (autor, texto, em)."""
+    historico = []
+    for m in mensagens:
+        try:
+            quando = datetime.fromisoformat(m["em"]).astimezone(FUSO_BRASILIA).strftime("%d/%m/%Y %H:%M")
+        except (KeyError, TypeError, ValueError):
+            quando = ""
+        historico.append({"autor": "Cliente" if m.get("autor") == "cliente" else "Agente", "texto": m.get("texto", ""), "em": quando})
+    return historico
+
+
+def _gravar_solicitacao_da_conversa(db: Session, conversa: ConversaAgente, usuario_id: int | None) -> str | None:
+    """Copia os dados coletados para a solicitacao da conversa (cria na primeira
+    informacao util, alem do telefone). Devolve um aviso se nao conseguiu gravar."""
+    estado = conversa.estado or {}
+    dados = dict(estado.get("dados") or {})
+    historico = _historico_para_solicitacao(conversa.mensagens or [])
+    solicitacao = conversa.solicitacao
+    if solicitacao is None:
+        if not any(v for campo, v in dados.items() if campo != "cliente_telefone"):
+            return None
+        solicitacao = SolicitacaoProposta(status="em_preenchimento", criado_por_id=usuario_id, dias_semana=[])
+    elif solicitacao.status not in STATUS_EDITAVEIS:
+        # a gerencia ja aprovou/recusou: a conversa nao mexe mais nos dados, so no historico
+        solicitacao.historico_conversa = historico
+        return None
+
+    valores = {
+        **dados,
+        "origem": "simulador" if conversa.canal == "simulador" else "whatsapp",
+        "observacoes": observacoes_do_estado(estado),
+        "historico_conversa": historico,
+    }
+    try:
+        entrada = SolicitacaoPropostaEntrada(**valores)
+        _aplicar_dados_solicitacao(solicitacao, entrada, entrada.model_fields_set)
+    except (ValidationError, HTTPException) as erro:
+        if solicitacao.id is not None:
+            db.refresh(solicitacao)  # descarta o que ficou pela metade
+        detalhe = erro.detail if isinstance(erro, HTTPException) else "; ".join(e["msg"] for e in erro.errors())
+        return f"A solicitação não foi atualizada: {detalhe}"
+
+    if estado.get("confirmada") and solicitacao.status in STATUS_EDITAVEIS:
+        # cliente confirmou o resumo: com o minimo preenchido ja vai para a validacao da gerencia
+        solicitacao.status = "em_preenchimento" if campos_faltando(solicitacao) else "aguardando_validacao"
+    if conversa.solicitacao is None:
+        db.add(solicitacao)
+        conversa.solicitacao = solicitacao
+    return None
+
+
+def processar_mensagem_da_conversa(db: Session, conversa: ConversaAgente, texto: str, usuario_id: int | None) -> str | None:
+    """Passa a mensagem do cliente pelo motor, guarda a conversa e atualiza a
+    solicitacao. Usado pelo simulador e, depois, pelo webhook do WhatsApp.
+    Nao faz commit. Devolve o aviso de gravacao (ou None)."""
+    agora = datetime.now(timezone.utc)
+    resultado = processar_mensagem(conversa.estado or None, texto, hoje_brasilia(), telefone=conversa.telefone)
+    mensagens = list(conversa.mensagens or [])
+    mensagens.append({"autor": "cliente", "texto": texto, "em": agora.isoformat()})
+    if resultado["reiniciada"]:
+        # "novo pedido" depois de encerrar: a solicitacao anterior fica como esta e nasce outra
+        conversa.solicitacao = None
+        mensagens = mensagens[-1:]
+    mensagens.extend({"autor": "agente", "texto": r, "em": agora.isoformat()} for r in resultado["respostas"])
+
+    conversa.estado = resultado["estado"]
+    conversa.mensagens = mensagens
+    conversa.encerrada = resultado["estado"].get("etapa") == "encerrada"
+    conversa.atualizado_em = agora
+    aviso = _gravar_solicitacao_da_conversa(db, conversa, usuario_id)
+
+    if resultado["finalizada"] and conversa.solicitacao is not None:
+        db.flush()
+        conversa.mensagens = mensagens + [
+            {"autor": "agente", "texto": f"Número do seu pedido: *{conversa.solicitacao.id}*.", "em": agora.isoformat()}
+        ]
+        conversa.solicitacao.historico_conversa = _historico_para_solicitacao(conversa.mensagens)
+    return aviso
+
+
+@app.get("/simulador-agente-dados/config")
+def config_simulador_agente(
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    return {
+        "telefone_padrao": TELEFONE_TESTE,
+        "cenarios": [{"chave": c["chave"], "nome": c["nome"], "total_mensagens": len(c["mensagens"])} for c in CENARIOS],
+    }
+
+
+@app.get("/simulador-agente-dados/conversas")
+def listar_conversas_simulador(
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    conversas = (
+        db.query(ConversaAgente)
+        .filter(ConversaAgente.canal == "simulador")
+        .order_by(ConversaAgente.atualizado_em.desc(), ConversaAgente.id.desc())
+        .limit(50)
+        .all()
+    )
+    return [serializar_conversa_agente(c, completo=False) for c in conversas]
+
+
+@app.post("/simulador-agente-dados/conversas", status_code=status.HTTP_201_CREATED)
+def criar_conversa_simulador(
+    dados: ConversaAgenteEntrada,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    if dados.cenario and dados.cenario not in CENARIOS_POR_CHAVE:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cenário de teste não encontrado")
+    telefone = (dados.telefone or "").strip() or TELEFONE_TESTE
+    conversa = ConversaAgente(
+        canal="simulador", telefone=telefone, estado={}, mensagens=[], cenario=dados.cenario, usuario_id=usuario.id
+    )
+    db.add(conversa)
+    db.commit()
+    db.refresh(conversa)
+    return serializar_conversa_agente(conversa)
+
+
+@app.get("/simulador-agente-dados/conversas/{conversa_id}")
+def detalhe_conversa_simulador(
+    conversa_id: int,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    return serializar_conversa_agente(_conversa_agente_ou_404(db, conversa_id))
+
+
+@app.post("/simulador-agente-dados/conversas/{conversa_id}/mensagens")
+def enviar_mensagem_simulador(
+    conversa_id: int,
+    dados: MensagemAgenteEntrada,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    """O usuario faz o papel do cliente; a resposta do agente volta na conversa."""
+    conversa = _conversa_agente_ou_404(db, conversa_id)
+    if conversa.canal != "simulador":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Só é possível escrever em conversas do simulador")
+    texto = dados.texto.strip()
+    if not texto:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Escreva a mensagem do cliente")
+    aviso = processar_mensagem_da_conversa(db, conversa, texto, usuario.id)
+    db.commit()
+    db.refresh(conversa)
+    return {"conversa": serializar_conversa_agente(conversa), "aviso": aviso}
+
+
+@app.delete("/simulador-agente-dados/conversas/{conversa_id}", status_code=status.HTTP_204_NO_CONTENT)
+def apagar_conversa_simulador(
+    conversa_id: int,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("propostas")),
+):
+    """Apaga a conversa de teste e a solicitacao de teste que ela criou
+    (se essa solicitacao ja gerou proposta, a solicitacao fica)."""
+    conversa = _conversa_agente_ou_404(db, conversa_id)
+    if conversa.canal != "simulador":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Só é possível apagar conversas do simulador")
+    solicitacao = conversa.solicitacao
+    db.delete(conversa)
+    if solicitacao is not None and solicitacao.origem == "simulador" and solicitacao.proposta_id is None:
+        db.delete(solicitacao)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
