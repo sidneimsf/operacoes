@@ -772,8 +772,8 @@ def processar_mensagem(estado: dict | None, texto: str, hoje: date, telefone: st
 
     if pergunta_preco:
         respostas.append(
-            "Sobre valores: o preço depende do serviço, dos dias, do horário e da quantidade de profissionais. "
-            "Com essas respostas nossa equipe monta a proposta e envia para você."
+            "O valor vai na proposta, junto com os horários e os demais detalhes do serviço. "
+            "Com mais algumas informações nossa equipe já consegue montar e enviar para você."
         )
     if anotados:
         respostas.append("Anotei: " + ", ".join(anotados) + ".")
