@@ -12,7 +12,7 @@
  * mudam o tempo todo.
  */
 
-const CACHE_NAME = 'operacoes-static-v4';
+const CACHE_NAME = 'operacoes-static-v5';
 
 self.addEventListener('install', (evento) => {
   self.skipWaiting();
