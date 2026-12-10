@@ -5956,10 +5956,13 @@ def excluir_cronograma_cliente(
 @app.get("/clientes-dados/{cliente_id}/cronograma/pdf")
 def baixar_cronograma_pdf(
     cliente_id: int,
+    orientacao: str = "paisagem",
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(usuario_atual),
 ):
-    """Cronograma digitado em PDF (A4 paisagem) pra imprimir ou mandar pro cliente."""
+    """Cronograma digitado em PDF (A4 paisagem ou retrato) pra imprimir ou mandar pro cliente."""
+    if orientacao not in ("paisagem", "retrato"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Escolha a orientação retrato ou paisagem.")
     cliente = _cliente_da_carteira_ou_404(db, usuario, cliente_id)
     cronograma = db.query(ClienteCronograma).filter_by(cliente_id=cliente_id).first()
     if cronograma is None or not any((g or {}).get("atividades") for g in (cronograma.grupos or [])):
@@ -5968,7 +5971,7 @@ def baixar_cronograma_pdf(
             detail="Cadastre ao menos uma atividade no cronograma digitado antes de exportar.",
         )
 
-    pdf_bytes = gerar_cronograma_pdf(cliente, cronograma)
+    pdf_bytes = gerar_cronograma_pdf(cliente, cronograma, orientacao)
     nome_ascii = unicodedata.normalize("NFKD", cliente.nome).encode("ascii", "ignore").decode()
     nome_seguro = re.sub(r"[^A-Za-z0-9]+", "-", nome_ascii).strip("-") or "cliente"
     return Response(

@@ -778,7 +778,10 @@ async function iniciar() {
 
     montarModalCronograma();
     document.getElementById('btn-editar-cronograma').addEventListener('click', abrirModalCronograma);
-    document.getElementById('btn-exportar-cronograma').addEventListener('click', exportarCronogramaPdf);
+    montarModalOrientacaoCronograma();
+    document.getElementById('btn-exportar-cronograma').addEventListener('click', () => {
+      document.getElementById('orientacao-modal-overlay').hidden = false;
+    });
     document.getElementById('btn-excluir-cronograma').addEventListener('click', excluirCronograma);
     document.getElementById('cronograma-container').addEventListener('click', (evento) => {
       if (evento.target.closest('.btn-remover-arquivo-cronograma')) removerArquivoCronograma();
@@ -896,7 +899,47 @@ function renderizarCronograma() {
   });
 }
 
-async function exportarCronogramaPdf() {
+function montarModalOrientacaoCronograma() {
+  const html = `
+    <div class="modal-overlay" id="orientacao-modal-overlay" hidden>
+      <div class="modal" style="max-width: 420px;">
+        <div class="modal-header">
+          <h3>Exportar cronograma em PDF</h3>
+          <button class="modal-close" id="orientacao-modal-fechar" aria-label="Fechar">&times;</button>
+        </div>
+        <p class="meta" style="margin: 0 0 14px;">Escolha como a folha A4 vai ser impressa:</p>
+        <div class="orientacao-opcoes">
+          <button type="button" class="orientacao-opcao" data-orientacao="paisagem">
+            <span class="orientacao-folha orientacao-folha-paisagem"></span>
+            <strong>Paisagem</strong>
+            <span class="meta">Folha deitada. Melhor para muitas atividades.</span>
+          </button>
+          <button type="button" class="orientacao-opcao" data-orientacao="retrato">
+            <span class="orientacao-folha orientacao-folha-retrato"></span>
+            <strong>Retrato</strong>
+            <span class="meta">Folha em pé. Melhor para listas curtas ou para afixar na parede.</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.insertAdjacentHTML('beforeend', html);
+  const overlay = document.getElementById('orientacao-modal-overlay');
+  document.getElementById('orientacao-modal-fechar').addEventListener('click', () => { overlay.hidden = true; });
+  overlay.addEventListener('click', (evento) => {
+    if (evento.target === overlay) {
+      overlay.hidden = true;
+      return;
+    }
+    const opcao = evento.target.closest('.orientacao-opcao');
+    if (opcao) {
+      overlay.hidden = true;
+      exportarCronogramaPdf(opcao.dataset.orientacao);
+    }
+  });
+}
+
+async function exportarCronogramaPdf(orientacao) {
   const autenticacao = Shell.autenticacao();
   if (!autenticacao) return;
 
@@ -905,7 +948,7 @@ async function exportarCronogramaPdf() {
   botao.disabled = true;
   botao.textContent = 'Gerando PDF...';
   try {
-    const resposta = await fetch(`/clientes-dados/${clienteId}/cronograma/pdf`, {
+    const resposta = await fetch(`/clientes-dados/${clienteId}/cronograma/pdf?orientacao=${orientacao}`, {
       headers: { Authorization: `Bearer ${autenticacao.access_token}` },
     });
     if (resposta.status === 401) {

@@ -1,12 +1,13 @@
 """
 PDF do cronograma de atividades de um cliente, pra imprimir e deixar no
-posto ou mandar pro cliente. A4 paisagem, feito pra caber em uma pagina:
-cabecalho com a empresa (logo, razao social, CNPJ), dados do cliente e do
-servico, a tabela atividade x dia da semana, observacoes e assinaturas.
+posto ou mandar pro cliente. A4 em paisagem ou retrato (quem exporta
+escolhe), feito pra caber em uma pagina: cabecalho com o logo do grupo, o
+nome do cliente e a empresa (razao social, CNPJ), uma faixa com os dados do
+servico, a tabela atividade x dia da semana e observacoes.
 
-Pra caber em uma folha a tabela vai diminuindo a fonte; se ainda nao couber
-ela e dividida em duas colunas lado a lado; so em ultimo caso (cronograma
-muito grande) passa pra mais de uma pagina.
+Pra caber em uma folha a tabela vai diminuindo a fonte; em paisagem, se
+ainda nao couber, ela e dividida em duas colunas lado a lado; so em ultimo
+caso (cronograma muito grande) passa pra mais de uma pagina.
 """
 
 import io
@@ -16,10 +17,9 @@ from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_RIGHT
-from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.pagesizes import A4, landscape, portrait
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.utils import ImageReader
-from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Flowable, Paragraph, Table, TableStyle
 
@@ -37,11 +37,10 @@ FUNDO_FDS = colors.HexColor("#EEF0F5")
 FUNDO_MARCADO = colors.HexColor("#E6E9F3")
 BRANCO = colors.white
 
-LARGURA, ALTURA = landscape(A4)
+ORIENTACOES = {"paisagem": landscape(A4), "retrato": portrait(A4)}
 MARGEM = 28
-LARGURA_UTIL = LARGURA - 2 * MARGEM
 VAO_COLUNAS = 14  # espaco entre as duas tabelas no modo duas colunas
-ALTURA_RODAPE = 74  # assinaturas + linha de emissao
+ALTURA_RODAPE = 22  # linha de emissao
 
 BRASILIA = timezone(timedelta(hours=-3))
 PASTA_APP = os.path.dirname(os.path.abspath(__file__))
@@ -58,8 +57,7 @@ DIAS = [
 ]
 COLUNAS_FDS = (6, 7)  # sabado e domingo (coluna 0 e a atividade)
 
-ESTILO_ROTULO = ParagraphStyle("rotulo", fontName="Helvetica-Bold", fontSize=6.8, leading=8.5, textColor=VERMELHO)
-ESTILO_INFO = ParagraphStyle("info", fontName="Helvetica", fontSize=8.4, leading=11, textColor=TEXTO)
+ESTILO_INFO = ParagraphStyle("info", fontName="Helvetica", fontSize=8.6, leading=12, textColor=TEXTO)
 ESTILO_EMPRESA = ParagraphStyle("empresa", fontName="Helvetica", fontSize=8, leading=10.5, textColor=CINZA, alignment=TA_RIGHT)
 ESTILO_OBS = ParagraphStyle("obs", fontName="Helvetica", fontSize=8.4, leading=11, textColor=TEXTO)
 
@@ -92,13 +90,6 @@ def _paragrafo(c, html, estilo, x, y_topo, largura) -> float:
     _, altura = p.wrap(largura, 10_000)
     p.drawOn(c, x, y_topo - altura)
     return altura
-
-
-def _endereco_cliente(cliente) -> str:
-    cidade = cliente.cidade or cliente.municipio
-    cidade_uf = f"{cidade}/{cliente.uf}" if cidade and cliente.uf else (cidade or cliente.uf or "")
-    partes = [cliente.endereco, cliente.bairro, cidade_uf, f"CEP {cliente.cep}" if cliente.cep else None]
-    return " – ".join(p for p in partes if p)
 
 
 class Marca(Flowable):
@@ -226,13 +217,16 @@ def _dividir_em_duas(grupos: list[dict]) -> tuple[list[dict], list[dict]]:
 # ---------------------------------------------------------------------------
 
 class GeradorCronograma:
-    def __init__(self, cliente, cronograma):
+    def __init__(self, cliente, cronograma, orientacao: str = "paisagem"):
+        self.paisagem = orientacao != "retrato"
+        self.largura, self.altura = ORIENTACOES["paisagem" if self.paisagem else "retrato"]
+        self.largura_util = self.largura - 2 * MARGEM
         self.cliente = cliente
         self.empresa = cliente.empresa
         self.cronograma = cronograma
         self.grupos = [g for g in (cronograma.grupos or []) if g.get("atividades")]
         self.buffer = io.BytesIO()
-        self.c = canvas.Canvas(self.buffer, pagesize=(LARGURA, ALTURA))
+        self.c = canvas.Canvas(self.buffer, pagesize=(self.largura, self.altura))
         self.c.setTitle(f"Cronograma de atividades - {cliente.nome}")
         self.c.setAuthor(self.empresa.razao_social or self.empresa.nome)
         self.pagina = 1
@@ -245,7 +239,7 @@ class GeradorCronograma:
     def _cabecalho(self, completo: bool) -> float:
         """Desenha o cabecalho; devolve o y logo abaixo dele."""
         c = self.c
-        topo = ALTURA - MARGEM
+        topo = self.altura - MARGEM
         altura_logo = 54 if completo else 36
 
         logo = ImageReader(LOGO_GRUPO)
@@ -256,16 +250,24 @@ class GeradorCronograma:
                     width=largura_logo, height=altura_real, mask="auto")
 
         x_titulo = MARGEM + largura_logo + 16
-        largura_empresa = 250
-        largura_titulo = LARGURA - MARGEM - largura_empresa - 12 - x_titulo
-        rotulo = "CRONOGRAMA DE ATIVIDADES" if completo else f"CRONOGRAMA DE ATIVIDADES · CONTINUAÇÃO · PÁG. {self.pagina}"
-        _texto_espacado(c, x_titulo, topo - 13, rotulo, "Helvetica-Bold", 8, VERMELHO, 2.2)
-        nome, tamanho = self.cliente.nome.upper(), 19 if completo else 14
-        while stringWidth(nome, "Helvetica-Bold", tamanho) > largura_titulo and tamanho > 9:
+        largura_empresa = 250 if self.paisagem else 170
+        largura_titulo = self.largura - MARGEM - largura_empresa - 12 - x_titulo
+        if completo:
+            rotulo = "CRONOGRAMA DE ATIVIDADES"
+        else:
+            rotulo = f"CRONOGRAMA · CONT. · PÁG. {self.pagina}" if not self.paisagem else f"CRONOGRAMA DE ATIVIDADES · CONTINUAÇÃO · PÁG. {self.pagina}"
+        _texto_espacado(c, x_titulo, topo - 13, rotulo, "Helvetica-Bold", 7.5 if self.paisagem else 6.8, VERMELHO, 2.2 if self.paisagem else 1.6)
+        # nome do cliente: o maior possivel, em uma linha; se nao der, quebra em duas
+        nome = _t(self.cliente.nome.upper())
+        tamanho = 20 if completo else 14
+        while tamanho > 9:
+            estilo = ParagraphStyle("nome", fontName="Helvetica-Bold", fontSize=tamanho, leading=tamanho * 1.1, textColor=MARINHO)
+            _, altura_nome = Paragraph(nome, estilo).wrap(largura_titulo, 10_000)
+            linhas_nome = round(altura_nome / (tamanho * 1.1))
+            if linhas_nome == 1 or (linhas_nome == 2 and tamanho <= (15 if completo else 11)):
+                break
             tamanho -= 0.5
-        c.setFillColor(MARINHO)
-        c.setFont("Helvetica-Bold", tamanho)
-        c.drawString(x_titulo, topo - 17 - tamanho, nome)
+        _paragrafo(c, nome, estilo, x_titulo, topo - 18, largura_titulo)
 
         e = self.empresa
         linhas = [f"<font name='Helvetica-Bold' color='#172049' size='9'>{_t(e.razao_social or e.nome)}</font>"]
@@ -275,56 +277,37 @@ class GeradorCronograma:
             p = EMPRESA_PROPOSTA
             linhas.append(_t(p["endereco"]))
             linhas.append(f"{_t(p['fone'])} · {_t(p['site'])}")
-        _paragrafo(c, "<br/>".join(linhas), ESTILO_EMPRESA, LARGURA - MARGEM - largura_empresa, topo - 2, largura_empresa)
+        altura_empresa = _paragrafo(c, "<br/>".join(linhas), ESTILO_EMPRESA, self.largura - MARGEM - largura_empresa, topo - 2, largura_empresa)
 
-        base = topo - altura_logo - 8
+        base = topo - max(altura_logo, altura_empresa + 2) - 8
         c.setFillColor(VERMELHO)
         c.rect(MARGEM, base, 46, 2.6, stroke=0, fill=1)
         c.setStrokeColor(BORDA)
         c.setLineWidth(0.8)
-        c.line(MARGEM + 50, base + 1.3, LARGURA - MARGEM, base + 1.3)
+        c.line(MARGEM + 50, base + 1.3, self.largura - MARGEM, base + 1.3)
         return base - 10
 
-    # ---- cartoes de dados do cliente e do servico ----
-    def _cartoes(self, y_topo: float) -> float:
-        c, cl, cr = self.c, self.cliente, self.cronograma
-
-        def linha(rotulo, valor):
-            return f"<font name='Helvetica-Bold' color='#172049'>{rotulo}:</font> {_t(valor)}" if valor else None
-
-        contato = " · ".join(p for p in [cl.responsavel_nome, cl.responsavel_telefone] if p)
-        cliente_linhas = [
-            linha("Cliente", cl.nome),
-            linha("CNPJ", cl.cnpj),
-            linha("Endereço", _endereco_cliente(cl)),
-            linha("Contato", contato),
+    # ---- faixa com os dados do servico ----
+    def _faixa_servico(self, y_topo: float) -> float:
+        cr = self.cronograma
+        itens = [
+            ("Supervisor responsável", cr.responsavel),
+            ("Colaborador", cr.funcionario),
+            ("Carga horária", cr.carga_horaria),
         ]
-        servico_linhas = [
-            linha("Supervisor responsável", cr.responsavel),
-            linha("Colaborador", cr.funcionario),
-            linha("Carga horária", cr.carga_horaria),
-        ]
-        cartoes = [
-            ("DADOS DO CLIENTE", [l for l in cliente_linhas if l], LARGURA_UTIL * 0.58),
-            ("DADOS DO SERVIÇO", [l for l in servico_linhas if l] or ["—"], LARGURA_UTIL * 0.42 - 10),
-        ]
-
-        pad = 9
-        alturas = []
-        for rotulo, linhas, largura in cartoes:
-            corpo = Paragraph("<br/>".join(linhas), ESTILO_INFO).wrap(largura - 2 * pad, 10_000)[1]
-            alturas.append(pad + 10 + corpo + pad)
-        altura = max(alturas)
-
-        x = MARGEM
-        for rotulo, linhas, largura in cartoes:
-            c.setFillColor(FUNDO_CARD)
-            c.roundRect(x, y_topo - altura, largura, altura, 5, stroke=0, fill=1)
-            c.setFillColor(VERMELHO)
-            c.rect(x, y_topo - altura + 6, 2.4, altura - 12, stroke=0, fill=1)
-            _texto_espacado(c, x + pad, y_topo - pad - 6, rotulo, "Helvetica-Bold", 6.8, VERMELHO, 1.4)
-            _paragrafo(c, "<br/>".join(linhas), ESTILO_INFO, x + pad, y_topo - pad - 11, largura - 2 * pad)
-            x += largura + 10
+        partes = [f"<font name='Helvetica-Bold' color='#172049'>{r}:</font> {_t(v)}" for r, v in itens if v]
+        if not partes:
+            return y_topo
+        html = "&nbsp;&nbsp;&nbsp;<font color='#C5C8D0'>|</font>&nbsp;&nbsp;&nbsp;".join(partes)
+        pad = 8
+        largura_texto = self.largura_util - 2 * pad - 6
+        altura = Paragraph(html, ESTILO_INFO).wrap(largura_texto, 10_000)[1] + 2 * pad
+        c = self.c
+        c.setFillColor(FUNDO_CARD)
+        c.roundRect(MARGEM, y_topo - altura, self.largura_util, altura, 5, stroke=0, fill=1)
+        c.setFillColor(VERMELHO)
+        c.rect(MARGEM, y_topo - altura + 5, 2.4, altura - 10, stroke=0, fill=1)
+        _paragrafo(c, html, ESTILO_INFO, MARGEM + pad + 6, y_topo - pad, largura_texto)
         return y_topo - altura - 12
 
     # ---- observacoes ----
@@ -336,7 +319,7 @@ class GeradorCronograma:
         html = self._html_observacoes()
         if not html:
             return 0
-        return Paragraph(html, ESTILO_OBS).wrap(LARGURA_UTIL - 24, 10_000)[1] + 30
+        return Paragraph(html, ESTILO_OBS).wrap(self.largura_util - 24, 10_000)[1] + 30
 
     def _observacoes(self, y_topo: float):
         html = self._html_observacoes()
@@ -345,31 +328,16 @@ class GeradorCronograma:
         altura = self._altura_observacoes() - 10
         c = self.c
         c.setFillColor(FUNDO_GRUPO)
-        c.roundRect(MARGEM, y_topo - altura, LARGURA_UTIL, altura, 5, stroke=0, fill=1)
+        c.roundRect(MARGEM, y_topo - altura, self.largura_util, altura, 5, stroke=0, fill=1)
         _texto_espacado(c, MARGEM + 12, y_topo - 13, "OBSERVAÇÕES", "Helvetica-Bold", 6.8, VERMELHO, 1.4)
-        _paragrafo(c, html, ESTILO_OBS, MARGEM + 12, y_topo - 17, LARGURA_UTIL - 24)
+        _paragrafo(c, html, ESTILO_OBS, MARGEM + 12, y_topo - 17, self.largura_util - 24)
 
     # ---- rodape ----
-    def _rodape(self, com_assinaturas: bool):
+    def _rodape(self):
         c = self.c
-        if com_assinaturas:
-            y = MARGEM + 40
-            largura = 230
-            assinaturas = [
-                (MARGEM + 40, "Responsável pelo cliente"),
-                (LARGURA - MARGEM - 40 - largura, f"Supervisor responsável{' – ' + self.cronograma.responsavel if self.cronograma.responsavel else ''}"),
-            ]
-            c.setStrokeColor(CINZA)
-            c.setLineWidth(0.6)
-            for x, texto in assinaturas:
-                c.line(x, y, x + largura, y)
-                c.setFont("Helvetica", 7.5)
-                c.setFillColor(CINZA)
-                c.drawCentredString(x + largura / 2, y - 10, texto[:70])
-
         c.setStrokeColor(BORDA)
         c.setLineWidth(0.6)
-        c.line(MARGEM, MARGEM + 6, LARGURA - MARGEM, MARGEM + 6)
+        c.line(MARGEM, MARGEM + 6, self.largura - MARGEM, MARGEM + 6)
         c.setFont("Helvetica", 6.8)
         c.setFillColor(CINZA)
         cr = self.cronograma
@@ -377,16 +345,18 @@ class GeradorCronograma:
         if cr.atualizado_por is not None:
             atualizado += f" por {cr.atualizado_por.nome}"
         c.drawString(MARGEM, MARGEM - 4, f"Emitido em {_data_br(datetime.now(BRASILIA))}  ·  {atualizado}")
-        c.drawRightString(LARGURA - MARGEM, MARGEM - 4, f"{self.empresa.razao_social or self.empresa.nome}  ·  página {self.pagina}")
+        c.drawRightString(self.largura - MARGEM, MARGEM - 4, f"{self.empresa.razao_social or self.empresa.nome}  ·  página {self.pagina}")
 
     # ---- montagem ----
     def _escolher_layout(self, altura_disponivel: float):
         """Tenta uma coluna e depois duas, diminuindo a fonte; None se nada couber."""
-        for fonte in (10, 9.5, 9, 8.5, 8, 7.5, 7):
-            tabela = _montar_tabela(self.grupos, LARGURA_UTIL, fonte, compacta=False)
-            if _altura(tabela, LARGURA_UTIL) <= altura_disponivel:
-                return [tabela], LARGURA_UTIL
-        largura = (LARGURA_UTIL - VAO_COLUNAS) / 2
+        for fonte in (10, 9.5, 9, 8.5, 8, 7.5, 7) if self.paisagem else (10, 9.5, 9, 8.5, 8, 7.5, 7, 6.5, 6):
+            tabela = _montar_tabela(self.grupos, self.largura_util, fonte, compacta=not self.paisagem)
+            if _altura(tabela, self.largura_util) <= altura_disponivel:
+                return [tabela], self.largura_util
+        if not self.paisagem:  # em pe nao ha largura pra duas tabelas lado a lado
+            return None
+        largura = (self.largura_util - VAO_COLUNAS) / 2
         esquerda, direita = _dividir_em_duas(self.grupos)
         for fonte in (8.5, 8, 7.5, 7, 6.5, 6, 5.5):
             tabelas = [_montar_tabela(lado, largura, fonte, compacta=True) for lado in (esquerda, direita) if lado]
@@ -397,7 +367,7 @@ class GeradorCronograma:
     def gerar(self) -> bytes:
         c = self.c
         y = self._cabecalho(completo=True)
-        y = self._cartoes(y)
+        y = self._faixa_servico(y)
         altura_obs = self._altura_observacoes()
         limite = MARGEM + ALTURA_RODAPE
 
@@ -412,7 +382,7 @@ class GeradorCronograma:
                 fundo_tabelas = min(fundo_tabelas, y - altura)
                 x += largura + VAO_COLUNAS
             self._observacoes(fundo_tabelas - 12)
-            self._rodape(com_assinaturas=True)
+            self._rodape()
         else:
             self._gerar_varias_paginas(y, limite)
 
@@ -422,23 +392,23 @@ class GeradorCronograma:
 
     def _gerar_varias_paginas(self, y: float, limite: float):
         """Cronograma grande demais pra uma folha: uma coluna, fonte pequena, quebrando a
-        tabela. As folhas do meio usam a altura toda; assinaturas so na ultima."""
+        tabela; observacoes no fim da ultima folha."""
         c = self.c
-        limite_meio = MARGEM + 18  # so a linha de emissao embaixo
-        restante = _montar_tabela(self.grupos, LARGURA_UTIL, 7.5, compacta=False)
+        limite_meio = limite
+        restante = _montar_tabela(self.grupos, self.largura_util, 7.5, compacta=not self.paisagem)
         while restante is not None:
             espaco = y - limite_meio
-            altura = _altura(restante, LARGURA_UTIL)
+            altura = _altura(restante, self.largura_util)
             if altura <= espaco:
                 restante.drawOn(c, MARGEM, y - altura)
                 y = y - altura - 12
                 break
-            partes = restante.split(LARGURA_UTIL, espaco)
+            partes = restante.split(self.largura_util, espaco)
             if len(partes) < 2:  # nem uma linha cabe: desenha o que der e segue
                 restante.drawOn(c, MARGEM, max(limite_meio, y - altura))
                 y = limite_meio
                 break
-            partes[0].drawOn(c, MARGEM, y - _altura(partes[0], LARGURA_UTIL))
+            partes[0].drawOn(c, MARGEM, y - _altura(partes[0], self.largura_util))
             restante = partes[1]
             self._nova_pagina()
             y = self._cabecalho(completo=False)
@@ -447,14 +417,15 @@ class GeradorCronograma:
             self._nova_pagina()
             y = self._cabecalho(completo=False)
         self._observacoes(y)
-        self._rodape(com_assinaturas=True)
+        self._rodape()
 
     def _nova_pagina(self):
-        self._rodape(com_assinaturas=False)
+        self._rodape()
         self.c.showPage()
         self.pagina += 1
 
 
-def gerar_cronograma_pdf(cliente, cronograma) -> bytes:
-    """Recebe o Cliente (com empresa carregada) e o ClienteCronograma."""
-    return GeradorCronograma(cliente, cronograma).gerar()
+def gerar_cronograma_pdf(cliente, cronograma, orientacao: str = "paisagem") -> bytes:
+    """Recebe o Cliente (com empresa carregada), o ClienteCronograma e a
+    orientacao da folha ("paisagem" ou "retrato")."""
+    return GeradorCronograma(cliente, cronograma, orientacao).gerar()
