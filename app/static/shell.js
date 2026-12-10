@@ -250,6 +250,8 @@ const Shell = (() => {
   const ICONE_LUA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>';
   const ICONE_SOL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
 
+  const ICONE_CHAVE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 21 2M16 7l3 3M18.5 4.5l2 2"/></svg>';
+
   function temaAtual() {
     return document.documentElement.getAttribute('data-tema') === 'escuro' ? 'escuro' : 'claro';
   }
@@ -335,7 +337,7 @@ const Shell = (() => {
         <span id="user-nome">${auth.nome}</span>
         <span class="papel-badge">${auth.papel}</span>
         <button class="btn-ghost btn-tema" id="btn-tema" type="button"></button>
-        <button class="btn-ghost" id="btn-alterar-senha" type="button" title="Alterar minha senha">Senha</button>
+        <button class="btn-ghost btn-tema" id="btn-alterar-senha" type="button" title="Alterar minha senha" aria-label="Alterar minha senha">${ICONE_CHAVE}</button>
         <button class="btn-ghost" id="btn-sair">Sair</button>
       </div>
     `;
