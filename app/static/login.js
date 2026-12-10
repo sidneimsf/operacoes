@@ -11,6 +11,12 @@ function esconderErro() {
   errorBox.classList.remove('visible');
 }
 
+document.getElementById('btn-esqueci-senha').addEventListener('click', (evento) => {
+  const aviso = document.getElementById('aviso-esqueci-senha');
+  aviso.hidden = !aviso.hidden;
+  evento.currentTarget.setAttribute('aria-expanded', aviso.hidden ? 'false' : 'true');
+});
+
 // Se já existe uma sessão válida guardada, pula direto pro painel.
 if (localStorage.getItem('operacoes_auth')) {
   window.location.href = '/dashboard';

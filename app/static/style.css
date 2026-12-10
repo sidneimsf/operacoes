@@ -4806,3 +4806,95 @@ button {
 
 .orientacao-folha-paisagem { width: 64px; height: 45px; }
 .orientacao-folha-retrato { width: 45px; height: 64px; }
+
+
+/* ---------- Senha: alterar / redefinir por link ---------- */
+.sucesso-message {
+  background: rgba(31, 107, 65, 0.1);
+  color: var(--success);
+  border-color: rgba(31, 107, 65, 0.3);
+}
+
+.mostrar-senha {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.link-esqueci-senha {
+  display: block;
+  margin-top: 16px;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--text-muted);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.aviso-esqueci-senha {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.acesso-bloco {
+  border-top: 1px solid var(--border);
+  margin-top: 18px;
+  padding-top: 16px;
+}
+
+.acesso-bloco h4 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+
+.link-redefinicao-caixa {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0 6px;
+}
+
+.link-redefinicao-caixa input {
+  flex: 1;
+  min-width: 0;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 12px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.link-redefinicao-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.login-form [hidden],
+.login-form[hidden] {
+  display: none !important;
+}
+
+.texto-ajuda {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.link-redefinicao-acoes .btn-ghost {
+  text-decoration: none;
+  display: inline-block;
+}

@@ -335,11 +335,13 @@ const Shell = (() => {
         <span id="user-nome">${auth.nome}</span>
         <span class="papel-badge">${auth.papel}</span>
         <button class="btn-ghost btn-tema" id="btn-tema" type="button"></button>
+        <button class="btn-ghost" id="btn-alterar-senha" type="button" title="Alterar minha senha">Senha</button>
         <button class="btn-ghost" id="btn-sair">Sair</button>
       </div>
     `;
     document.getElementById('topbar').insertAdjacentHTML('beforeend', userInfoHtml);
     document.getElementById('btn-sair').addEventListener('click', sair);
+    document.getElementById('btn-alterar-senha').addEventListener('click', abrirModalAlterarSenha);
     atualizarBotaoTema();
     document.getElementById('btn-tema').addEventListener('click', alternarTema);
 
@@ -393,6 +395,108 @@ const Shell = (() => {
 
   let clientesChamadoCache = [];
   let colaboradoresChamadoCache = [];
+
+  // ---------- Alterar a propria senha ----------
+
+  function montarModalAlterarSenha() {
+    const html = `
+      <div class="modal-overlay" id="senha-modal-overlay" hidden>
+        <div class="modal" style="max-width: 420px;">
+          <div class="modal-header">
+            <h3>Alterar minha senha</h3>
+            <button class="modal-close" id="senha-modal-fechar" aria-label="Fechar">&times;</button>
+          </div>
+          <form id="senha-form" novalidate>
+            <div class="field">
+              <label for="senha-atual">Senha atual</label>
+              <input type="password" id="senha-atual" autocomplete="current-password" required>
+            </div>
+            <div class="field">
+              <label for="senha-nova">Nova senha</label>
+              <input type="password" id="senha-nova" autocomplete="new-password" minlength="8" required placeholder="Pelo menos 8 caracteres">
+            </div>
+            <div class="field">
+              <label for="senha-confirmar">Confirme a nova senha</label>
+              <input type="password" id="senha-confirmar" autocomplete="new-password" minlength="8" required>
+            </div>
+            <label class="mostrar-senha"><input type="checkbox" id="senha-mostrar"> Mostrar senhas</label>
+            <p class="texto-ajuda" style="margin: 10px 0 16px;">Ao trocar a senha, você continua conectado aqui, mas sai automaticamente dos outros aparelhos.</p>
+            <div class="error-message" id="senha-modal-erro"></div>
+            <div class="error-message sucesso-message" id="senha-modal-sucesso"></div>
+            <button type="submit" class="btn-primary" id="senha-modal-enviar">Alterar senha</button>
+          </form>
+        </div>
+      </div>
+    `;
+    document.body.insertAdjacentHTML('beforeend', html);
+    const overlay = document.getElementById('senha-modal-overlay');
+    document.getElementById('senha-modal-fechar').addEventListener('click', () => { overlay.hidden = true; });
+    overlay.addEventListener('click', (evento) => {
+      if (evento.target === overlay) overlay.hidden = true;
+    });
+    document.getElementById('senha-mostrar').addEventListener('change', (evento) => {
+      ['senha-atual', 'senha-nova', 'senha-confirmar'].forEach((id) => {
+        document.getElementById(id).type = evento.target.checked ? 'text' : 'password';
+      });
+    });
+    document.getElementById('senha-form').addEventListener('submit', enviarAlterarSenha);
+  }
+
+  function abrirModalAlterarSenha() {
+    if (!document.getElementById('senha-modal-overlay')) montarModalAlterarSenha();
+    document.getElementById('senha-form').reset();
+    ['senha-atual', 'senha-nova', 'senha-confirmar'].forEach((id) => { document.getElementById(id).type = 'password'; });
+    document.getElementById('senha-modal-erro').classList.remove('visible');
+    document.getElementById('senha-modal-sucesso').classList.remove('visible');
+    document.getElementById('senha-modal-enviar').hidden = false;
+    document.getElementById('senha-modal-overlay').hidden = false;
+    document.getElementById('senha-atual').focus();
+  }
+
+  async function enviarAlterarSenha(evento) {
+    evento.preventDefault();
+    const erroBox = document.getElementById('senha-modal-erro');
+    const sucessoBox = document.getElementById('senha-modal-sucesso');
+    const botao = document.getElementById('senha-modal-enviar');
+    erroBox.classList.remove('visible');
+
+    const senhaAtual = document.getElementById('senha-atual').value;
+    const novaSenha = document.getElementById('senha-nova').value;
+    const confirmarSenha = document.getElementById('senha-confirmar').value;
+    let problema = null;
+    if (!senhaAtual) problema = 'Informe a sua senha atual.';
+    else if (novaSenha.length < 8) problema = 'A nova senha deve ter pelo menos 8 caracteres.';
+    else if (novaSenha !== confirmarSenha) problema = 'A confirmação não confere com a nova senha.';
+    else if (novaSenha === senhaAtual) problema = 'A nova senha precisa ser diferente da atual.';
+    if (problema) {
+      erroBox.textContent = problema;
+      erroBox.classList.add('visible');
+      return;
+    }
+
+    botao.disabled = true;
+    botao.textContent = 'Alterando...';
+    try {
+      const resposta = await chamarApi('/auth/alterar-senha', {
+        method: 'POST',
+        body: { senha_atual: senhaAtual, nova_senha: novaSenha, confirmar_senha: confirmarSenha },
+      });
+      if (resposta === null) return;
+      // token novo: as sessoes antigas (inclusive a deste aparelho) deixaram de valer
+      localStorage.setItem('operacoes_auth', JSON.stringify(resposta));
+      document.getElementById('senha-form').reset();
+      sucessoBox.textContent = 'Senha alterada com sucesso.';
+      sucessoBox.classList.add('visible');
+      botao.hidden = true;
+      setTimeout(() => { document.getElementById('senha-modal-overlay').hidden = true; }, 1800);
+    } catch (erro) {
+      erroBox.textContent = erro.detalhe || 'Não foi possível alterar a senha agora.';
+      erroBox.classList.add('visible');
+    } finally {
+      botao.disabled = false;
+      botao.textContent = 'Alterar senha';
+    }
+  }
 
   function montarModalChamado() {
     const html = `

@@ -1,5 +1,7 @@
+import hashlib
 import json
 import re
+import secrets
 import unicodedata
 import os
 import uuid
@@ -45,6 +47,7 @@ from crm_saude import (
 )
 from database import SessionLocal, get_db
 from models import (
+    RedefinicaoSenha,
     Aviso,
     AvisoExclusao,
     AvisoOk,
@@ -129,6 +132,9 @@ import retorno_documentos
 import retorno_documentos_relatorio
 from movimentacao_pdf import gerar_movimentacao_pdf
 from schemas import (
+    AlterarSenhaRequest,
+    RedefinirSenhaRequest,
+    VerificarRedefinicaoRequest,
     AvisoCreate,
     ChamadoCreate,
     ClienteCronogramaUpdate,
@@ -557,6 +563,11 @@ def usuario_atual(
     usuario = db.get(Usuario, int(payload["sub"]))
     if usuario is None or not usuario.ativo:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuario nao encontrado ou inativo")
+    # senha trocada depois que este token foi emitido: a sessao cai (vale pra
+    # tokens antigos sem iat tambem)
+    alterada_em = usuario.senha_alterada_em
+    if alterada_em is not None and int(alterada_em.replace(tzinfo=alterada_em.tzinfo or timezone.utc).timestamp()) > payload.get("iat", 0):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="A senha foi alterada. Entre novamente.")
     return usuario
 
 
@@ -769,6 +780,11 @@ def estatisticas_publicas(db: Session = Depends(get_db)):
     }
 
 
+@app.get("/redefinir-senha", include_in_schema=False)
+def pagina_redefinir_senha():
+    return FileResponse("static/redefinir-senha.html")
+
+
 @app.get("/login", include_in_schema=False)
 def pagina_login():
     return FileResponse("static/login.html")
@@ -951,6 +967,102 @@ def login(dados: LoginRequest, db: Session = Depends(get_db)):
 @app.get("/auth/me")
 def quem_sou_eu(usuario: Usuario = Depends(usuario_atual)):
     return {"id": usuario.id, "nome": usuario.nome, "email": usuario.email, "papel": usuario.papel}
+
+
+# ---------------------------------------------------------------------------
+# Senha: troca pelo proprio usuario e redefinicao por link gerado pelo
+# administrador (os e-mails de login nem sempre existem, entao o link nao
+# e enviado por e-mail - o administrador copia e manda, ex: pelo WhatsApp)
+# ---------------------------------------------------------------------------
+
+REDEFINICAO_SENHA_VALIDADE = timedelta(hours=24)
+
+
+def _validar_nova_senha(nova_senha: str, confirmar_senha: str | None) -> None:
+    if len(nova_senha) < SENHA_TAMANHO_MINIMO:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"A nova senha deve ter pelo menos {SENHA_TAMANHO_MINIMO} caracteres.",
+        )
+    if len(nova_senha) > 128:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A nova senha pode ter no máximo 128 caracteres.")
+    if confirmar_senha is None or nova_senha != confirmar_senha:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A confirmação não confere com a nova senha.")
+
+
+def _gravar_nova_senha(db: Session, usuario: Usuario, nova_senha: str) -> None:
+    """Troca a senha, derruba as sessoes abertas e invalida links de redefinicao pendentes."""
+    agora = datetime.now(timezone.utc)
+    usuario.senha_hash = hash_senha(nova_senha)
+    usuario.senha_alterada_em = agora
+    db.query(RedefinicaoSenha).filter(
+        RedefinicaoSenha.usuario_id == usuario.id,
+        RedefinicaoSenha.usado_em.is_(None),
+        RedefinicaoSenha.invalidado_em.is_(None),
+    ).update({RedefinicaoSenha.invalidado_em: agora}, synchronize_session=False)
+
+
+def _hash_token_redefinicao(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _redefinicao_valida_ou_400(db: Session, token: str) -> RedefinicaoSenha:
+    """Mesma mensagem pra token inexistente, usado, invalidado ou vencido: nao entrega pistas."""
+    invalido = HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Este link de redefinição é inválido ou já expirou. Peça um novo link ao administrador.",
+    )
+    if not token or len(token) > 200:
+        raise invalido
+    redefinicao = db.query(RedefinicaoSenha).filter_by(token_hash=_hash_token_redefinicao(token)).first()
+    if (
+        redefinicao is None
+        or redefinicao.usado_em is not None
+        or redefinicao.invalidado_em is not None
+        or redefinicao.expira_em.replace(tzinfo=redefinicao.expira_em.tzinfo or timezone.utc) <= datetime.now(timezone.utc)
+        or not redefinicao.usuario.ativo
+    ):
+        raise invalido
+    return redefinicao
+
+
+@app.post("/auth/alterar-senha", response_model=TokenResponse)
+def alterar_minha_senha(
+    dados: AlterarSenhaRequest,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(usuario_atual),
+):
+    """Troca a propria senha: exige a senha atual e a nova duas vezes. Devolve um
+    token novo pra esta sessao continuar; as outras sessoes abertas caem."""
+    if not verificar_senha(dados.senha_atual, usuario.senha_hash):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A senha atual está incorreta.")
+    _validar_nova_senha(dados.nova_senha, dados.confirmar_senha)
+    if verificar_senha(dados.nova_senha, usuario.senha_hash):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A nova senha precisa ser diferente da atual.")
+    _gravar_nova_senha(db, usuario, dados.nova_senha)
+    db.commit()
+    return TokenResponse(
+        access_token=criar_token(usuario.id, usuario.papel),
+        id=usuario.id, nome=usuario.nome, papel=usuario.papel, super_admin=usuario.super_admin,
+    )
+
+
+@app.post("/auth/redefinicao/verificar")
+def verificar_link_redefinicao(dados: VerificarRedefinicaoRequest, db: Session = Depends(get_db)):
+    """Usado pela tela do link antes de mostrar o formulario. O token vem no corpo
+    (e nao na URL) pra nao ficar registrado em log de servidor."""
+    redefinicao = _redefinicao_valida_ou_400(db, dados.token)
+    return {"nome": redefinicao.usuario.nome, "expira_em": redefinicao.expira_em.isoformat()}
+
+
+@app.post("/auth/redefinir-senha")
+def redefinir_senha_por_link(dados: RedefinirSenhaRequest, db: Session = Depends(get_db)):
+    redefinicao = _redefinicao_valida_ou_400(db, dados.token)
+    _validar_nova_senha(dados.nova_senha, dados.confirmar_senha)
+    _gravar_nova_senha(db, redefinicao.usuario, dados.nova_senha)
+    redefinicao.usado_em = datetime.now(timezone.utc)
+    db.commit()
+    return {"email": redefinicao.usuario.email}
 
 
 # ---------------------------------------------------------------------------
@@ -3406,12 +3518,46 @@ def redefinir_acesso_usuario(
         alvo.email = novo_email
 
     if dados.nova_senha:
-        if len(dados.nova_senha) < SENHA_TAMANHO_MINIMO:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"A senha deve ter pelo menos {SENHA_TAMANHO_MINIMO} caracteres")
-        alvo.senha_hash = hash_senha(dados.nova_senha)
+        _validar_nova_senha(dados.nova_senha, dados.confirmar_senha)
+        _gravar_nova_senha(db, alvo, dados.nova_senha)
 
     db.commit()
     return {"id": alvo.id, "nome": alvo.nome, "email": alvo.email, "senha_alterada": bool(dados.nova_senha)}
+
+
+@app.post("/admin/usuarios/{usuario_id}/link-redefinicao", status_code=status.HTTP_201_CREATED)
+def gerar_link_redefinicao_senha(
+    usuario_id: int,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_super_admin),
+):
+    """Gera um link de uso unico pra pessoa criar uma senha nova sem saber a antiga.
+    Devolve o token so desta vez (no banco fica apenas o hash); a tela monta o link.
+    Links anteriores ainda nao usados desse usuario deixam de valer."""
+    alvo = db.get(Usuario, usuario_id)
+    if alvo is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuário não encontrado.")
+    if not alvo.ativo:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Este usuário está inativo. Reative-o antes de gerar o link.")
+
+    agora = datetime.now(timezone.utc)
+    db.query(RedefinicaoSenha).filter(
+        RedefinicaoSenha.usuario_id == alvo.id,
+        RedefinicaoSenha.usado_em.is_(None),
+        RedefinicaoSenha.invalidado_em.is_(None),
+    ).update({RedefinicaoSenha.invalidado_em: agora}, synchronize_session=False)
+
+    token = secrets.token_urlsafe(32)
+    redefinicao = RedefinicaoSenha(
+        usuario_id=alvo.id,
+        token_hash=_hash_token_redefinicao(token),
+        criado_por_id=usuario.id,
+        criado_em=agora,
+        expira_em=agora + REDEFINICAO_SENHA_VALIDADE,
+    )
+    db.add(redefinicao)
+    db.commit()
+    return {"token": token, "nome": alvo.nome, "expira_em": redefinicao.expira_em.isoformat()}
 
 
 # ---------------------------------------------------------------------------

@@ -143,10 +143,37 @@ class Usuario(Base):
     avisos_vistos_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ocorrencias_vistas_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     visitas_comerciais_vistas_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # quando a senha mudou pela ultima vez: tokens de login emitidos antes disso
+    # deixam de valer (derruba as sessoes abertas em outros aparelhos)
+    senha_alterada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora_utc)
 
     def __repr__(self) -> str:
         return f"<Usuario {self.email} ({self.papel})>"
+
+
+class RedefinicaoSenha(Base):
+    """
+    Link de redefinicao de senha gerado por um administrador (os e-mails de
+    login nem sempre existem de verdade, entao nada e enviado por e-mail: o
+    administrador copia o link e manda pro usuario, ex: pelo WhatsApp).
+
+    So o hash SHA-256 do token fica no banco - quem le o banco nao consegue
+    montar o link. O link vale por pouco tempo e uma unica vez; gerar um novo
+    link pro mesmo usuario invalida os anteriores ainda nao usados.
+    """
+    __tablename__ = "redefinicoes_senha"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"), nullable=False, index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    criado_por_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"), nullable=False)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora_utc)
+    expira_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    usado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    invalidado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    usuario: Mapped["Usuario"] = relationship(foreign_keys=[usuario_id])
 
 
 class Empresa(Base):

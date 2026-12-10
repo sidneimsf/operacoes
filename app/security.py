@@ -18,8 +18,10 @@ def verificar_senha(senha: str, senha_hash: str) -> bool:
 
 
 def criar_token(usuario_id: int, papel: str) -> str:
-    expira_em = datetime.now(timezone.utc) + timedelta(hours=JWT_EXPIRA_HORAS)
-    payload = {"sub": str(usuario_id), "papel": papel, "exp": expira_em}
+    agora = datetime.now(timezone.utc)
+    expira_em = agora + timedelta(hours=JWT_EXPIRA_HORAS)
+    # iat (emitido em): permite derrubar os tokens emitidos antes de uma troca de senha
+    payload = {"sub": str(usuario_id), "papel": papel, "iat": int(agora.timestamp()), "exp": expira_em}
     return jwt.encode(payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
 
 

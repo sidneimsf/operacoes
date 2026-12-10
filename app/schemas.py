@@ -229,6 +229,23 @@ class UsuarioAcessoUpdate(BaseModel):
     nome: str | None = None
     email: str | None = None
     nova_senha: str | None = None
+    confirmar_senha: str | None = None
+
+
+class AlterarSenhaRequest(BaseModel):
+    senha_atual: str
+    nova_senha: str
+    confirmar_senha: str
+
+
+class VerificarRedefinicaoRequest(BaseModel):
+    token: str
+
+
+class RedefinirSenhaRequest(BaseModel):
+    token: str
+    nova_senha: str
+    confirmar_senha: str
 
 
 class UsuarioCreate(BaseModel):
