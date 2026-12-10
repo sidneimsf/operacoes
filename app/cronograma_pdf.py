@@ -45,8 +45,7 @@ ALTURA_RODAPE = 74  # assinaturas + linha de emissao
 
 BRASILIA = timezone(timedelta(hours=-3))
 PASTA_APP = os.path.dirname(os.path.abspath(__file__))
-LOGO_CORDSUL = os.path.join(PASTA_APP, "proposta_modelo", "logo.png")
-LOGO_GRUPO = os.path.join(PASTA_APP, "static", "logo-starsul.png")
+LOGO_GRUPO = os.path.join(PASTA_APP, "static", "logo-starsul.png")  # todas as empresas sao do grupo
 
 DIAS = [
     ("segunda", "Segunda", "Seg"),
@@ -249,8 +248,7 @@ class GeradorCronograma:
         topo = ALTURA - MARGEM
         altura_logo = 54 if completo else 36
 
-        caminho = LOGO_CORDSUL if self.eh_cordsul else LOGO_GRUPO
-        logo = ImageReader(caminho)
+        logo = ImageReader(LOGO_GRUPO)
         lw, lh = logo.getSize()
         largura_logo = min(altura_logo * lw / lh, 110 if completo else 74)
         altura_real = largura_logo * lh / lw
