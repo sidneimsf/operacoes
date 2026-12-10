@@ -778,6 +778,8 @@ async function iniciar() {
 
     montarModalCronograma();
     document.getElementById('btn-editar-cronograma').addEventListener('click', abrirModalCronograma);
+    document.getElementById('btn-exportar-cronograma').addEventListener('click', exportarCronogramaPdf);
+    document.getElementById('btn-excluir-cronograma').addEventListener('click', excluirCronograma);
     document.getElementById('cronograma-container').addEventListener('click', (evento) => {
       if (evento.target.closest('.btn-remover-arquivo-cronograma')) removerArquivoCronograma();
       const linkArquivo = evento.target.closest('.btn-abrir-arquivo-cronograma');
@@ -817,6 +819,9 @@ async function carregarCronograma() {
 
 function renderizarCronograma() {
   const container = document.getElementById('cronograma-container');
+  const temAtividades = (cronogramaAtual?.grupos || []).some((g) => (g.atividades || []).length > 0);
+  document.getElementById('btn-exportar-cronograma').hidden = !temAtividades;
+  document.getElementById('btn-excluir-cronograma').hidden = !cronogramaAtual;
 
   const cartaoUpload = `
     <div style="margin-top: 10px;">
@@ -834,7 +839,7 @@ function renderizarCronograma() {
   } else if (cronogramaAtual.tem_arquivo) {
     corpoHtml = `
       <div class="cronograma-arquivo-card">
-        📄 <a href="#" class="btn-abrir-arquivo-cronograma" style="flex: 1;">${cronogramaAtual.arquivo_nome_original}</a>
+        📄 <a href="#" class="btn-abrir-arquivo-cronograma" style="flex: 1;">${escaparHtml(cronogramaAtual.arquivo_nome_original)}</a>
         <button class="btn-ghost btn-remover-arquivo-cronograma" style="color: var(--danger);">Remover arquivo</button>
       </div>
       <div class="meta" style="margin-top: 8px;">Atualizado por ${cronogramaAtual.atualizado_por} em ${formatarDataCompleta(cronogramaAtual.atualizado_em)}</div>
@@ -845,9 +850,9 @@ function renderizarCronograma() {
     const grupos = cronogramaAtual.grupos;
     const infoTopoHtml = `
       <div class="meta" style="margin-bottom: 14px;">
-        ${cronogramaAtual.responsavel ? `<strong>Responsável:</strong> ${cronogramaAtual.responsavel} · ` : ''}
-        ${cronogramaAtual.funcionario ? `<strong>Funcionário:</strong> ${cronogramaAtual.funcionario} · ` : ''}
-        ${cronogramaAtual.carga_horaria ? `<strong>Carga horária:</strong> ${cronogramaAtual.carga_horaria}` : ''}
+        ${cronogramaAtual.responsavel ? `<strong>Responsável:</strong> ${escaparHtml(cronogramaAtual.responsavel)} · ` : ''}
+        ${cronogramaAtual.funcionario ? `<strong>Funcionário:</strong> ${escaparHtml(cronogramaAtual.funcionario)} · ` : ''}
+        ${cronogramaAtual.carga_horaria ? `<strong>Carga horária:</strong> ${escaparHtml(cronogramaAtual.carga_horaria)}` : ''}
       </div>
     `;
 
@@ -859,13 +864,13 @@ function renderizarCronograma() {
               const marcado = atividade.dias.includes(d.chave);
               return `<td class="${marcado ? 'marcado' : ''}">${marcado ? 'X' : ''}</td>`;
             }).join('');
-            return `<tr><td>${atividade.descricao}</td>${celulasDias}</tr>`;
+            return `<tr><td>${escaparHtml(atividade.descricao)}</td>${celulasDias}</tr>`;
           })
           .join('');
 
         return `
           <div class="cronograma-grupo">
-            <div class="cronograma-grupo-titulo">▶ ${grupo.nome}</div>
+            <div class="cronograma-grupo-titulo">▶ ${escaparHtml(grupo.nome)}</div>
             <table class="cronograma-tabela">
               <thead><tr><th></th>${DIAS_CRONOGRAMA.map((d) => `<th>${d.label}</th>`).join('')}</tr></thead>
               <tbody>${linhasHtml}</tbody>
@@ -878,7 +883,7 @@ function renderizarCronograma() {
     corpoHtml = `
       ${infoTopoHtml}
       ${gruposHtml}
-      ${cronogramaAtual.observacoes ? `<div class="meta" style="margin-top: 10px; color: var(--danger);">${cronogramaAtual.observacoes}</div>` : ''}
+      ${cronogramaAtual.observacoes ? `<div class="meta" style="margin-top: 10px; color: var(--danger);">${escaparHtml(cronogramaAtual.observacoes)}</div>` : ''}
       <div class="meta" style="margin-top: 10px;">Atualizado por ${cronogramaAtual.atualizado_por} em ${formatarDataCompleta(cronogramaAtual.atualizado_em)}</div>
     `;
   }
@@ -889,6 +894,60 @@ function renderizarCronograma() {
     const arquivo = evento.target.files[0];
     if (arquivo) enviarArquivoCronograma(arquivo);
   });
+}
+
+async function exportarCronogramaPdf() {
+  const autenticacao = Shell.autenticacao();
+  if (!autenticacao) return;
+
+  const botao = document.getElementById('btn-exportar-cronograma');
+  const textoOriginal = botao.textContent;
+  botao.disabled = true;
+  botao.textContent = 'Gerando PDF...';
+  try {
+    const resposta = await fetch(`/clientes-dados/${clienteId}/cronograma/pdf`, {
+      headers: { Authorization: `Bearer ${autenticacao.access_token}` },
+    });
+    if (resposta.status === 401) {
+      Shell.sair();
+      return;
+    }
+    if (!resposta.ok) {
+      const erro = await resposta.json().catch(() => ({}));
+      throw new Error(erro.detail || 'Não foi possível gerar o PDF agora.');
+    }
+
+    const nomeArquivo =
+      (resposta.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'cronograma.pdf';
+    const blob = await resposta.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = nomeArquivo;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  } catch (erro) {
+    alert(erro.message || 'Não foi possível gerar o PDF agora.');
+  } finally {
+    botao.disabled = false;
+    botao.textContent = textoOriginal;
+  }
+}
+
+async function excluirCronograma() {
+  const aviso = cronogramaAtual?.tem_arquivo
+    ? 'Excluir o cronograma deste cliente? As atividades digitadas e o arquivo anexado serão apagados. Essa ação não pode ser desfeita.'
+    : 'Excluir o cronograma deste cliente? Todas as atividades digitadas serão apagadas. Essa ação não pode ser desfeita.';
+  if (!confirm(aviso)) return;
+  try {
+    await Shell.chamarApi(`/clientes-dados/${clienteId}/cronograma`, { method: 'DELETE' });
+    cronogramaAtual = null;
+    renderizarCronograma();
+  } catch (erro) {
+    alert(erro.detalhe || 'Não foi possível excluir o cronograma agora.');
+  }
 }
 
 async function abrirArquivoCronograma() {

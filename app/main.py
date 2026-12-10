@@ -91,6 +91,7 @@ from geocodificar_clientes import localizar_cliente
 from geocodificar_clientes import situacao as situacao_localizacao_clientes
 from importar_enderecos import casar_com_clientes, ler_planilha, mudancas_da_linha
 from proposta_pdf import gerar_pdf_proposta
+from cronograma_pdf import gerar_cronograma_pdf
 from propostas import (
     CHAVES_MODO_CALCULO,
     CHAVES_STATUS_PROPOSTA,
@@ -5933,6 +5934,48 @@ def remover_arquivo_cronograma(
     cronograma.arquivo_path = None
     cronograma.arquivo_nome_original = None
     db.commit()
+
+
+@app.delete("/clientes-dados/{cliente_id}/cronograma", status_code=status.HTTP_204_NO_CONTENT)
+def excluir_cronograma_cliente(
+    cliente_id: int,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(exigir_modulo("criar_cliente")),
+):
+    """Apaga o cronograma inteiro do cliente (digitado + arquivo anexado)."""
+    _cliente_da_carteira_ou_404(db, usuario, cliente_id)
+    cronograma = db.query(ClienteCronograma).filter_by(cliente_id=cliente_id).first()
+    if cronograma is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Este cliente não tem cronograma cadastrado.")
+    if cronograma.arquivo_path and os.path.exists(cronograma.arquivo_path):
+        os.remove(cronograma.arquivo_path)
+    db.delete(cronograma)
+    db.commit()
+
+
+@app.get("/clientes-dados/{cliente_id}/cronograma/pdf")
+def baixar_cronograma_pdf(
+    cliente_id: int,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(usuario_atual),
+):
+    """Cronograma digitado em PDF (A4 paisagem) pra imprimir ou mandar pro cliente."""
+    cliente = _cliente_da_carteira_ou_404(db, usuario, cliente_id)
+    cronograma = db.query(ClienteCronograma).filter_by(cliente_id=cliente_id).first()
+    if cronograma is None or not any((g or {}).get("atividades") for g in (cronograma.grupos or [])):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cadastre ao menos uma atividade no cronograma digitado antes de exportar.",
+        )
+
+    pdf_bytes = gerar_cronograma_pdf(cliente, cronograma)
+    nome_ascii = unicodedata.normalize("NFKD", cliente.nome).encode("ascii", "ignore").decode()
+    nome_seguro = re.sub(r"[^A-Za-z0-9]+", "-", nome_ascii).strip("-") or "cliente"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="cronograma-{nome_seguro}.pdf"'},
+    )
 
 
 @app.get("/relatorios-dados/custos-diarios")
